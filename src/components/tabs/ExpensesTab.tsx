@@ -4,7 +4,8 @@ import React, { useState, useEffect } from 'react';
 import { ExpenseItem, ShoppingItem } from '@/types/trip';
 import { getShoppingItemTotal, parseRecipientTags, inferOwnerFromName } from '@/components/tabs/ShoppingTab';
 import { getTodayInTimezone } from '@/lib/tripDate';
-import { Plus, Trash2, Banknote, DollarSign, Users, HandCoins, Copy, Check, PieChart, ChevronDown, ChevronUp } from 'lucide-react';
+import { TaxRefundModal } from '@/components/modals/TaxRefundModal';
+import { Plus, Trash2, Banknote, DollarSign, Users, HandCoins, Copy, Check, PieChart, ChevronDown, ChevronUp, Tag } from 'lucide-react';
 
 interface ExpensesTabProps {
   data: ExpenseItem[];
@@ -405,6 +406,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const [selectedMemberFilter, setSelectedMemberFilter] = useState<string | null>(null);
   const [sortMode, setSortMode] = useState<'date' | 'amount'>('date');
   const [keywordFilter, setKeywordFilter] = useState<string>('');
+  const [isTaxRefundOpen, setIsTaxRefundOpen] = useState(false);
 
   // 當時區變更時同步預設消費日期
   useEffect(() => {
@@ -1876,6 +1878,15 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                   <span>金額大到小</span>
                 </button>
               </div>
+              <button
+                type="button"
+                onClick={() => setIsTaxRefundOpen(true)}
+                className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200/80 transition-all cursor-pointer flex items-center space-x-1 shadow-2xs active:scale-95"
+                title="選擇交易並回填實拿退稅金額"
+              >
+                <Tag className="w-3 h-3" />
+                <span>退稅</span>
+              </button>
             </div>
 
             <div className="flex items-center space-x-2">
@@ -2046,6 +2057,15 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
           </div>
         </div>
       </div>
+
+      <TaxRefundModal
+        isOpen={isTaxRefundOpen}
+        expenses={data}
+        foreignCurrency={foreignCurrency}
+        fxRate={fxRate}
+        onClose={() => setIsTaxRefundOpen(false)}
+        onSave={onAddExpense}
+      />
     </div>
   );
 };

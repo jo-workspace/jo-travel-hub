@@ -436,26 +436,18 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
             </label>
           </div>
 
-          {/* 退稅金額（事後實拿回填，選填） */}
-          <div className="relative flex items-center bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 focus-within:border-emerald-400 focus-within:ring-1 focus-within:ring-emerald-400 transition-all min-w-0">
-            <span className="text-[11px] font-bold text-slate-400 whitespace-nowrap mr-2 select-none flex-shrink-0">
-              退稅 ({currency})
-            </span>
-            <input
-              type="number"
-              min="0"
-              step="any"
-              value={taxRefund}
-              onChange={(e) => setTaxRefund(e.target.value)}
-              placeholder="0（實領退稅再回填）"
-              className="w-full bg-transparent text-emerald-300 text-xs font-bold font-mono outline-none placeholder:text-slate-500 min-w-0"
-            />
-            {taxRefundNum > 0 && (
-              <span className="text-[10px] font-black font-mono text-emerald-400 bg-emerald-400/15 border border-emerald-400/30 px-1.5 py-0.5 rounded whitespace-nowrap ml-1.5 flex-shrink-0">
-                淨額 ${realAmount.toLocaleString()} {currency !== 'TWD' ? `(-NT$${taxRefundTwdTotal.toLocaleString()})` : ''}
+          {/* 已回填退稅之唯讀提示（退稅金額由外部退稅按鈕管理） */}
+          {taxRefundNum > 0 && (
+            <div className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-1.5 text-[11px] font-mono">
+              <span className="font-bold text-emerald-300 truncate">
+                🏷️ 已套用退稅 -{taxRefundNum.toLocaleString()} {currency}
+                {currency !== 'TWD' ? ` (-NT$${taxRefundTwdTotal.toLocaleString()})` : ''}
               </span>
-            )}
-          </div>
+              <span className="font-black text-emerald-400 whitespace-nowrap ml-2">
+                淨額 NT${realTwd.toLocaleString()}
+              </span>
+            </div>
+          )}
 
           {/* Collapsible Proxy Items Selection List */}
           {hasProxy && (
