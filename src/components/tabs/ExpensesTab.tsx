@@ -538,6 +538,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
       });
 
       const totalForeignInExp = proxyItemsInExp.reduce((sum, p) => sum + p.itemForeign, 0);
+      const taxRefundRatio = meta.taxRefund && amt > 0 ? Math.min(1, meta.taxRefund / amt) : 0;
 
       proxyItemsInExp.forEach((p) => {
         let itemTwd = 0;
@@ -547,6 +548,9 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
           itemTwd = Math.round(p.itemForeign * meta.customFx);
         } else {
           itemTwd = Math.round(computeTwdAmount(p.itemForeign, expCurr, fxRate, activeForeignCode));
+        }
+        if (taxRefundRatio > 0) {
+          itemTwd = Math.round(itemTwd * (1 - taxRefundRatio));
         }
 
         // 若代購歸屬人與刷卡付款人不同，付款人代墊、歸屬人應給付
@@ -696,6 +700,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     totalTwd: number;
     isDone: boolean;
     hasLinkedFx?: boolean;
+    hasTaxRefund?: boolean;
     payer?: string;
     owner: string;
   }
@@ -710,15 +715,18 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   let purchasedProxyForeign = 0;
   let personalShoppingPlannedTwd = 0;
 
-  // 建立代購品項與實際刷卡匯率的對照表 (從已記帳項目中提取)
-  const proxyItemEffectiveFxMap = new Map<number, { customFx?: number; payer?: string }>();
+  // 建立代購品項與實際刷卡匯率、退稅比例的對照表 (從已記帳項目中提取)
+  const proxyItemEffectiveFxMap = new Map<number, { customFx?: number; payer?: string; taxRefundRatio?: number }>();
   data.forEach((exp) => {
     const meta = parseExpenseMeta(exp.note);
+    const expAmt = typeof exp.amount === 'number' ? exp.amount : parseFloat(exp.amount) || 0;
+    const taxRefundRatio = meta.taxRefund && expAmt > 0 ? Math.min(1, meta.taxRefund / expAmt) : 0;
     if (meta.proxyShoppingRows && meta.proxyShoppingRows.length > 0) {
       meta.proxyShoppingRows.forEach((rowIdx) => {
         proxyItemEffectiveFxMap.set(rowIdx, {
           customFx: meta.customFx,
           payer: exp.paidBy,
+          taxRefundRatio,
         });
       });
     }
@@ -729,12 +737,16 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     const price = sItem.price || 0;
 
     tags.forEach((tag) => {
-      const itemForeign = price * tag.quantity;
+      const rawItemForeign = price * tag.quantity;
       const linkedExpenseFx = proxyItemEffectiveFxMap.get(sItem.rowIndex);
       const hasLinkedFx = !!(linkedExpenseFx && linkedExpenseFx.customFx);
-      const itemTwd = hasLinkedFx
-        ? Math.round(itemForeign * linkedExpenseFx.customFx!)
-        : Math.round(computeTwdAmount(itemForeign, activeForeignCode, fxRate, activeForeignCode));
+      const taxRefundRatio = linkedExpenseFx?.taxRefundRatio || 0;
+      const hasTaxRefund = taxRefundRatio > 0;
+      const rawItemTwd = hasLinkedFx
+        ? Math.round(rawItemForeign * linkedExpenseFx.customFx!)
+        : Math.round(computeTwdAmount(rawItemForeign, activeForeignCode, fxRate, activeForeignCode));
+      const itemForeign = hasTaxRefund ? Math.round(rawItemForeign * (1 - taxRefundRatio) * 100) / 100 : rawItemForeign;
+      const itemTwd = hasTaxRefund ? Math.round(rawItemTwd * (1 - taxRefundRatio)) : rawItemTwd;
 
       if (tag.isProxy) {
         const personName = tag.name.trim();
@@ -755,6 +767,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
           totalTwd: itemTwd,
           isDone: !!sItem.isDone,
           hasLinkedFx,
+          hasTaxRefund,
           payer: linkedExpenseFx?.payer,
           owner,
         });
@@ -781,18 +794,23 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     const owner = targetItems[0]?.owner || inferOwnerFromName(personName, members);
 
     const hasAnyLinked = targetItems.some((i) => i.hasLinkedFx);
+    const hasAnyRefund = targetItems.some((i) => i.hasTaxRefund);
+    const summaryTags: string[] = [];
+    if (hasAnyLinked) summaryTags.push('含刷卡實質匯率結算');
+    if (hasAnyRefund) summaryTags.push('已扣除退稅');
+
     const lines = [
       `【代購請款明細 - ${personName}】`,
       ...targetItems.map(
         (i, idx) =>
           hasForeignCurrency
-            ? `${idx + 1}. ${i.itemName} ×${i.quantity} = ${i.totalForeign.toLocaleString()} ${activeForeignCode} (約 $${i.totalTwd.toLocaleString()} TWD${i.hasLinkedFx ? ' / 刷卡實質匯率' : ''})${i.isDone ? ' [已買✓]' : ' [待購]'}`
-            : `${idx + 1}. ${i.itemName} ×${i.quantity} = $${i.totalTwd.toLocaleString()} TWD${i.isDone ? ' [已買✓]' : ' [待購]'}`
+            ? `${idx + 1}. ${i.itemName} ×${i.quantity} = ${i.totalForeign.toLocaleString()} ${activeForeignCode} (約 $${i.totalTwd.toLocaleString()} TWD${i.hasLinkedFx ? ' / 實質匯率' : ''}${i.hasTaxRefund ? ' / 已扣退稅' : ''})${i.isDone ? ' [已買✓]' : ' [待購]'}`
+            : `${idx + 1}. ${i.itemName} ×${i.quantity} = $${i.totalTwd.toLocaleString()} TWD${i.hasTaxRefund ? ' (已扣退稅)' : ''}${i.isDone ? ' [已買✓]' : ' [待購]'}`
       ),
       `───────────────`,
       hasForeignCurrency
-        ? `合計應付：$${personTwdTotal.toLocaleString()} TWD (${personForeignTotal.toLocaleString()} ${activeForeignCode})${hasAnyLinked ? ' (含刷卡實質匯率結算)' : ''}`
-        : `合計應付：$${personTwdTotal.toLocaleString()} TWD`,
+        ? `合計應付：$${personTwdTotal.toLocaleString()} TWD (${personForeignTotal.toLocaleString()} ${activeForeignCode})${summaryTags.length > 0 ? ` (${summaryTags.join('、')})` : ''}`
+        : `合計應付：$${personTwdTotal.toLocaleString()} TWD${hasAnyRefund ? ' (已扣除退稅)' : ''}`,
       `收款人：${owner}（請匯款給 ${owner}，謝謝！）`,
     ];
 
@@ -1534,17 +1552,17 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                                 <span className="text-[10px] text-slate-400">{activeForeignCode}</span>
                               </form>
                             ) : (
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setEditingRowIndex(pItem.rowIndex);
-                                  setEditPriceVal(String(pItem.unitPrice || ''));
-                                }}
-                                className="font-mono text-slate-700 flex-shrink-0 text-[10px] hover:text-amber-950 hover:bg-amber-100/80 px-1.5 py-0.5 rounded transition-all cursor-pointer select-none"
-                                title={pItem.hasLinkedFx ? '已同步刷卡實質匯率 (點擊可修改單價)' : '點擊直接修改實際單價'}
-                              >
-                                {pItem.totalForeign.toLocaleString()} {activeForeignCode} (約 ${pItem.totalTwd.toLocaleString()}{pItem.hasLinkedFx ? ' 💳' : ''})
-                              </button>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingRowIndex(pItem.rowIndex);
+                                    setEditPriceVal(String(pItem.unitPrice || ''));
+                                  }}
+                                  className="font-mono text-slate-700 flex-shrink-0 text-[10px] hover:text-amber-950 hover:bg-amber-100/80 px-1.5 py-0.5 rounded transition-all cursor-pointer select-none"
+                                  title={`${pItem.hasLinkedFx ? '已同步刷卡實質匯率' : '點擊直接修改實際單價'}${pItem.hasTaxRefund ? ' · 已按比例扣除退稅' : ''}`}
+                                >
+                                  {pItem.totalForeign.toLocaleString()} {activeForeignCode} (約 ${pItem.totalTwd.toLocaleString()}{pItem.hasLinkedFx ? ' 💳' : ''}{pItem.hasTaxRefund ? ' 🏷️' : ''})
+                                </button>
                             )}
                           </div>
                         ))}

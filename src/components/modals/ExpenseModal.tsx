@@ -229,8 +229,11 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   }
 
   const rawTotalTwd = customTwdNum > 0 ? customTwdNum : Math.round(computeTwdAmount(parsedAmount, currency, fxRate, activeForeignCode));
-  const realAmount = Math.max(0, Math.round((parsedAmount - proxyForeignTotal - taxRefundNum) * 100) / 100);
-  const realTwd = Math.max(0, rawTotalTwd - proxyTwdTotal - taxRefundTwdTotal);
+  const proxyRatio = parsedAmount > 0 && proxyForeignTotal > 0 ? Math.min(1, proxyForeignTotal / parsedAmount) : 0;
+  const selfTaxRefundNum = taxRefundNum * (1 - proxyRatio);
+  const selfTaxRefundTwd = taxRefundTwdTotal - Math.round(taxRefundTwdTotal * proxyRatio);
+  const realAmount = Math.max(0, Math.round((parsedAmount - proxyForeignTotal - selfTaxRefundNum) * 100) / 100);
+  const realTwd = Math.max(0, rawTotalTwd - proxyTwdTotal - selfTaxRefundTwd);
   const liveTwdEst = Math.round(computeTwdAmount(parsedAmount, currency, fxRate, activeForeignCode));
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -244,8 +247,8 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       alert(`代購金額 ($${proxyForeignTotal}) 大於消費總額 ($${parsedAmount})，請確認勾選品項與金額。`);
       return;
     }
-    if (taxRefundNum > 0 && taxRefundNum > Math.max(0, parsedAmount - proxyForeignTotal)) {
-      alert(`退稅金額 ($${taxRefundNum}) 不可大於自用消費額 ($${Math.max(0, parsedAmount - proxyForeignTotal)})。`);
+    if (taxRefundNum > 0 && taxRefundNum > parsedAmount) {
+      alert(`退稅金額 ($${taxRefundNum}) 不可大於消費總額 ($${parsedAmount})。`);
       return;
     }
 

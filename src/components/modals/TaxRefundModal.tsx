@@ -84,7 +84,7 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
     setRefundInput(meta.taxRefund && meta.taxRefund > 0 ? String(meta.taxRefund) : '');
   };
 
-  // 計算選定交易之退稅預覽
+  // 計算選定交易之退稅預覽（若有代購，退稅按原額比例分攤至自用與代購）
   let maxRefundable = 0;
   let expAmt = 0;
   let expCurr = activeForeignCode;
@@ -92,6 +92,8 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
   let previewRefundTwd = 0;
   let previewNetAmt = 0;
   let previewNetTwd = 0;
+  let previewProxyRefundTwd = 0;
+  let hasProxyInExp = false;
 
   if (selectedExp) {
     expAmt = typeof selectedExp.amount === 'number' ? selectedExp.amount : parseFloat(selectedExp.amount) || 0;
@@ -99,7 +101,8 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
     const meta = parseExpenseMeta(selectedExp.note);
     const proxyAmt = meta.proxyAmount || 0;
     const proxyTwd = meta.proxyTwd || 0;
-    maxRefundable = Math.max(0, Math.round((expAmt - proxyAmt) * 100) / 100);
+    hasProxyInExp = proxyAmt > 0;
+    maxRefundable = Math.max(0, Math.round(expAmt * 100) / 100);
 
     const effectiveFx =
       meta.customFx && meta.customFx > 0
@@ -116,8 +119,14 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
     }
 
     const rawBillTwd = meta.customTwd || Math.round(computeTwdAmount(expAmt, expCurr, fxRate, activeForeignCode));
-    previewNetAmt = Math.max(0, Math.round((expAmt - proxyAmt - previewRefundNum) * 100) / 100);
-    previewNetTwd = Math.max(0, rawBillTwd - proxyTwd - previewRefundTwd);
+    const proxyRatio = expAmt > 0 && proxyAmt > 0 ? Math.min(1, proxyAmt / expAmt) : 0;
+    const proxyRefundForeign = previewRefundNum * proxyRatio;
+    previewProxyRefundTwd = Math.round(previewRefundTwd * proxyRatio);
+    const selfRefundForeign = previewRefundNum - proxyRefundForeign;
+    const selfRefundTwd = previewRefundTwd - previewProxyRefundTwd;
+
+    previewNetAmt = Math.max(0, Math.round((expAmt - proxyAmt - selfRefundForeign) * 100) / 100);
+    previewNetTwd = Math.max(0, rawBillTwd - proxyTwd - selfRefundTwd);
   }
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -126,7 +135,7 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
 
     const refundVal = Math.max(0, parseFloat(refundInput) || 0);
     if (refundVal > maxRefundable) {
-      alert(`退稅金額 ($${refundVal}) 不可大於可退稅上限 ($${maxRefundable})。`);
+      alert(`退稅金額 ($${refundVal}) 不可大於消費總額 ($${maxRefundable})。`);
       return;
     }
 
@@ -148,9 +157,13 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
         : 0;
 
     const rawBillTwd = meta.customTwd || Math.round(computeTwdAmount(expAmt, expCurr, fxRate, activeForeignCode));
+    const proxyRatio = expAmt > 0 && proxyAmt > 0 ? Math.min(1, proxyAmt / expAmt) : 0;
+    const selfRefundForeign = refundVal * (1 - proxyRatio);
+    const selfRefundTwd = refundTwd - Math.round(refundTwd * proxyRatio);
+
     const hasOverride = proxyAmt > 0 || refundVal > 0;
-    const nextRealAmt = Math.max(0, Math.round((expAmt - proxyAmt - refundVal) * 100) / 100);
-    const nextRealTwd = Math.max(0, rawBillTwd - proxyTwd - refundTwd);
+    const nextRealAmt = Math.max(0, Math.round((expAmt - proxyAmt - selfRefundForeign) * 100) / 100);
+    const nextRealTwd = Math.max(0, rawBillTwd - proxyTwd - selfRefundTwd);
 
     const finalNote = buildExpenseNote(meta.cleanNote, {
       customTwd: meta.customTwd,
@@ -345,11 +358,13 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
             <div className="flex items-center justify-between text-[11px] font-mono">
               <span className="text-slate-400">
                 {previewRefundNum > 0
-                  ? `退稅折算 -NT$${previewRefundTwd.toLocaleString()}`
+                  ? hasProxyInExp
+                    ? `總退 -NT$${previewRefundTwd.toLocaleString()} (含代購 -NT$${previewProxyRefundTwd.toLocaleString()})`
+                    : `退稅折算 -NT$${previewRefundTwd.toLocaleString()}`
                   : '輸入退稅實拿金額以回吐分帳'}
               </span>
               <span className="font-black text-emerald-400">
-                淨額 ${previewNetAmt.toLocaleString()} {expCurr}
+                自用淨額 ${previewNetAmt.toLocaleString()} {expCurr}
                 {expCurr !== 'TWD' ? ` (NT$${previewNetTwd.toLocaleString()})` : ''}
               </span>
             </div>
