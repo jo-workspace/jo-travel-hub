@@ -115,6 +115,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   });
   const [memberAmounts, setMemberAmounts] = useState<Record<string, string>>({});
   const [customTwd, setCustomTwd] = useState('');
+  const [taxRefund, setTaxRefund] = useState('');
   const [hasProxy, setHasProxy] = useState(false);
   const [selectedProxyRows, setSelectedProxyRows] = useState<number[]>([]);
   const [date, setDate] = useState('');
@@ -134,6 +135,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       setNote(meta.cleanNote || '');
       setDate(item.date || meta.date || getTodayInTimezone(timezone));
       setCustomTwd(meta.customTwd ? String(meta.customTwd) : '');
+      setTaxRefund(meta.taxRefund ? String(meta.taxRefund) : '');
 
       if (meta.proxyShoppingRows && meta.proxyShoppingRows.length > 0) {
         setHasProxy(true);
@@ -191,6 +193,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       setMemberWeights(initialWeights);
       setMemberAmounts({});
       setCustomTwd('');
+      setTaxRefund('');
       setHasProxy(false);
       setSelectedProxyRows([]);
       setNote('');
@@ -202,6 +205,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
   const parsedAmount = parseFloat(amount) || 0;
   const customTwdNum = parseFloat(customTwd) || 0;
+  const taxRefundNum = parseFloat(taxRefund) || 0;
   const selectedProxyItems = availableProxyItems.filter((p) => selectedProxyRows.includes(p.rowIndex));
   const proxyForeignTotal = hasProxy ? selectedProxyItems.reduce((sum, p) => sum + p.totalForeign, 0) : 0;
   const effectiveFx = customTwdNum > 0 && parsedAmount > 0 ? (customTwdNum / parsedAmount) : 0;
@@ -215,9 +219,18 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     }
   }
 
+  let taxRefundTwdTotal = 0;
+  if (taxRefundNum > 0) {
+    if (customTwdNum > 0 && parsedAmount > 0) {
+      taxRefundTwdTotal = Math.round(taxRefundNum * effectiveFx);
+    } else {
+      taxRefundTwdTotal = Math.round(computeTwdAmount(taxRefundNum, currency, fxRate, activeForeignCode));
+    }
+  }
+
   const rawTotalTwd = customTwdNum > 0 ? customTwdNum : Math.round(computeTwdAmount(parsedAmount, currency, fxRate, activeForeignCode));
-  const realAmount = Math.max(0, Math.round((parsedAmount - proxyForeignTotal) * 100) / 100);
-  const realTwd = Math.max(0, rawTotalTwd - proxyTwdTotal);
+  const realAmount = Math.max(0, Math.round((parsedAmount - proxyForeignTotal - taxRefundNum) * 100) / 100);
+  const realTwd = Math.max(0, rawTotalTwd - proxyTwdTotal - taxRefundTwdTotal);
   const liveTwdEst = Math.round(computeTwdAmount(parsedAmount, currency, fxRate, activeForeignCode));
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -231,6 +244,10 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       alert(`代購金額 ($${proxyForeignTotal}) 大於消費總額 ($${parsedAmount})，請確認勾選品項與金額。`);
       return;
     }
+    if (taxRefundNum > 0 && taxRefundNum > Math.max(0, parsedAmount - proxyForeignTotal)) {
+      alert(`退稅金額 ($${taxRefundNum}) 不可大於自用消費額 ($${Math.max(0, parsedAmount - proxyForeignTotal)})。`);
+      return;
+    }
 
     let finalSplit = '均分';
     if (splitMode === 'single') {
@@ -238,7 +255,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     } else if (splitMode === 'weighted') {
       finalSplit = members.map((m) => `${m}:${memberWeights[m] ?? 1}`).join(',');
     } else if (splitMode === 'exact') {
-      const targetTotal = hasProxy ? realAmount : parsedAmount;
+      const targetTotal = (hasProxy || taxRefundNum > 0) ? realAmount : parsedAmount;
       const totalAllocated = members.reduce((sum, m) => sum + (parseFloat(memberAmounts[m]) || 0), 0);
       if (Math.abs(targetTotal - totalAllocated) > 0.01) {
         if (!confirm(`各人指定自用分擔總和 ($${totalAllocated}) 與自用總額 ($${targetTotal}) 不符，確定仍要送出嗎？`)) {
@@ -248,13 +265,16 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       finalSplit = members.map((m) => `${m}:${parseFloat(memberAmounts[m]) || 0}`).join(',');
     }
 
+    const hasRealOverride = (hasProxy && proxyForeignTotal > 0) || taxRefundNum > 0;
     const finalNote = buildExpenseNote(note, {
       customTwd: customTwdNum > 0 ? customTwdNum : undefined,
       customFx: effectiveFx > 0 ? effectiveFx : undefined,
       proxyAmount: hasProxy && proxyForeignTotal > 0 ? proxyForeignTotal : undefined,
       proxyTwd: hasProxy && proxyTwdTotal > 0 ? proxyTwdTotal : undefined,
-      realAmount: hasProxy && proxyForeignTotal > 0 ? realAmount : undefined,
-      realTwd: hasProxy && proxyTwdTotal > 0 ? realTwd : undefined,
+      taxRefund: taxRefundNum > 0 ? taxRefundNum : undefined,
+      taxRefundTwd: taxRefundTwdTotal > 0 ? taxRefundTwdTotal : undefined,
+      realAmount: hasRealOverride ? realAmount : undefined,
+      realTwd: hasRealOverride ? realTwd : undefined,
       proxyShoppingRows: hasProxy && selectedProxyRows.length > 0 ? selectedProxyRows : undefined,
       date: date || undefined,
     });
@@ -414,6 +434,27 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                 </span>
               )}
             </label>
+          </div>
+
+          {/* 退稅金額（事後實拿回填，選填） */}
+          <div className="relative flex items-center bg-slate-800 border border-slate-700 rounded-xl px-3 py-1.5 focus-within:border-emerald-400 focus-within:ring-1 focus-within:ring-emerald-400 transition-all min-w-0">
+            <span className="text-[11px] font-bold text-slate-400 whitespace-nowrap mr-2 select-none flex-shrink-0">
+              退稅 ({currency})
+            </span>
+            <input
+              type="number"
+              min="0"
+              step="any"
+              value={taxRefund}
+              onChange={(e) => setTaxRefund(e.target.value)}
+              placeholder="0（實領退稅再回填）"
+              className="w-full bg-transparent text-emerald-300 text-xs font-bold font-mono outline-none placeholder:text-slate-500 min-w-0"
+            />
+            {taxRefundNum > 0 && (
+              <span className="text-[10px] font-black font-mono text-emerald-400 bg-emerald-400/15 border border-emerald-400/30 px-1.5 py-0.5 rounded whitespace-nowrap ml-1.5 flex-shrink-0">
+                淨額 ${realAmount.toLocaleString()} {currency !== 'TWD' ? `(-NT$${taxRefundTwdTotal.toLocaleString()})` : ''}
+              </span>
+            )}
           </div>
 
           {/* Collapsible Proxy Items Selection List */}

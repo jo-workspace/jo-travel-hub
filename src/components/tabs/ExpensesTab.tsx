@@ -35,14 +35,16 @@ export interface ExpenseMeta {
   customFx?: number;       // 實質匯率
   proxyAmount?: number;    // 代購總額 (外幣)
   proxyTwd?: number;       // 代購總額 (台幣)
-  realAmount?: number;     // 自用淨額 (外幣)
-  realTwd?: number;        // 自用淨額 (台幣)
+  taxRefund?: number;      // 退稅實拿金額 (原幣別)
+  taxRefundTwd?: number;   // 退稅折算台幣 (台幣)
+  realAmount?: number;     // 自用淨額 (原幣別，已扣除代購與退稅)
+  realTwd?: number;        // 自用淨額 (台幣，已扣除代購與退稅)
   proxyShoppingRows?: number[]; // 關聯之購物清單 rowIndex
   date?: string;           // 消費日期 YYYY-MM-DD
   cleanNote: string;
 }
 
-/** 解析記帳中繼資料（折算台幣、代購代墊款、實質匯率、日期） */
+/** 解析記帳中繼資料（折算台幣、代購代墊款、退稅金額、實質匯率、日期） */
 export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
   if (!rawNote) return { cleanNote: '' };
 
@@ -52,6 +54,8 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
   let customFx: number | undefined;
   let proxyAmount: number | undefined;
   let proxyTwd: number | undefined;
+  let taxRefund: number | undefined;
+  let taxRefundTwd: number | undefined;
   let realAmount: number | undefined;
   let realTwd: number | undefined;
   let proxyShoppingRows: number[] | undefined;
@@ -69,6 +73,8 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
         else if (key === 'FX') customFx = parseFloat(val);
         else if (key === 'PROXY_AMT') proxyAmount = parseFloat(val);
         else if (key === 'PROXY_TWD') proxyTwd = parseFloat(val);
+        else if (key === 'TAX_REFUND') taxRefund = parseFloat(val);
+        else if (key === 'TAX_REFUND_TWD') taxRefundTwd = parseFloat(val);
         else if (key === 'REAL_AMT') realAmount = parseFloat(val);
         else if (key === 'REAL_TWD') realTwd = parseFloat(val);
         else if (key === 'DATE') date = val;
@@ -84,7 +90,7 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
 
   const clean = rawNote
     .replace(/<!--[\s\S]*?-->/g, '')
-    .replace(/\[(?:折算|含代購|代購墊付)[^\]]*\]/g, '')
+    .replace(/\[(?:折算|含代購|代購墊付|退稅)[^\]]*\]/g, '')
     .trim();
 
   return {
@@ -92,6 +98,8 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
     customFx: customFx && !isNaN(customFx) ? customFx : undefined,
     proxyAmount: proxyAmount && !isNaN(proxyAmount) ? proxyAmount : undefined,
     proxyTwd: proxyTwd && !isNaN(proxyTwd) ? proxyTwd : undefined,
+    taxRefund: taxRefund && !isNaN(taxRefund) ? taxRefund : undefined,
+    taxRefundTwd: taxRefundTwd && !isNaN(taxRefundTwd) ? taxRefundTwd : undefined,
     realAmount: realAmount !== undefined && !isNaN(realAmount) ? realAmount : undefined,
     realTwd: realTwd !== undefined && !isNaN(realTwd) ? realTwd : undefined,
     proxyShoppingRows,
@@ -108,6 +116,8 @@ export function buildExpenseNote(
     customFx?: number;
     proxyAmount?: number;
     proxyTwd?: number;
+    taxRefund?: number;
+    taxRefundTwd?: number;
     realAmount?: number;
     realTwd?: number;
     proxyShoppingRows?: number[];
@@ -119,6 +129,8 @@ export function buildExpenseNote(
   if (meta.customFx !== undefined && meta.customFx > 0) metaParts.push(`FX=${meta.customFx.toFixed(4)}`);
   if (meta.proxyAmount !== undefined && meta.proxyAmount > 0) metaParts.push(`PROXY_AMT=${meta.proxyAmount}`);
   if (meta.proxyTwd !== undefined && meta.proxyTwd > 0) metaParts.push(`PROXY_TWD=${meta.proxyTwd}`);
+  if (meta.taxRefund !== undefined && meta.taxRefund > 0) metaParts.push(`TAX_REFUND=${meta.taxRefund}`);
+  if (meta.taxRefundTwd !== undefined && meta.taxRefundTwd > 0) metaParts.push(`TAX_REFUND_TWD=${meta.taxRefundTwd}`);
   if (meta.realAmount !== undefined && meta.realAmount >= 0) metaParts.push(`REAL_AMT=${meta.realAmount}`);
   if (meta.realTwd !== undefined && meta.realTwd >= 0) metaParts.push(`REAL_TWD=${meta.realTwd}`);
   if (meta.date) metaParts.push(`DATE=${meta.date}`);
@@ -130,14 +142,11 @@ export function buildExpenseNote(
 
   const commentTag = `<!--EXP_META:${metaParts.join(',')}-->`;
 
-  let label = '';
-  if (meta.customTwd && meta.proxyTwd) {
-    label = `[折算 NT$${meta.customTwd} | 代購墊付 NT$${meta.proxyTwd}]`;
-  } else if (meta.customTwd) {
-    label = `[折算 NT$${meta.customTwd}]`;
-  } else if (meta.proxyTwd) {
-    label = `[代購墊付 NT$${meta.proxyTwd}]`;
-  }
+  const labelParts: string[] = [];
+  if (meta.customTwd) labelParts.push(`折算 NT$${meta.customTwd}`);
+  if (meta.proxyTwd) labelParts.push(`代購墊付 NT$${meta.proxyTwd}`);
+  if (meta.taxRefundTwd) labelParts.push(`退稅 NT$${meta.taxRefundTwd}`);
+  const label = labelParts.length > 0 ? `[${labelParts.join(' | ')}]` : '';
 
   const cleanUserNote = userNote.trim();
   const visiblePart = label ? (cleanUserNote ? `${label} ${cleanUserNote}` : label) : cleanUserNote;
@@ -304,12 +313,13 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     (total, item) => total + computeTwdAmount(getShoppingItemTotal(item), activeForeignCode, fxRate, activeForeignCode),
     0,
   );
-  const shoppingActualTwd = data.reduce(
-    (total, expense) => total + (expense.category === '🛒'
-      ? computeTwdAmount(expense.amount || 0, expense.currency, fxRate, activeForeignCode)
-      : 0),
-    0,
-  );
+  const shoppingActualTwd = data.reduce((total, expense) => {
+    if (expense.category !== '🛒') return total;
+    const meta = parseExpenseMeta(expense.note);
+    const rawTwd = meta.customTwd || computeTwdAmount(expense.amount || 0, expense.currency, fxRate, activeForeignCode);
+    const realTwd = meta.realTwd !== undefined ? meta.realTwd : rawTwd;
+    return total + realTwd;
+  }, 0);
 
   // 解析同行人員清單（排除公用與分帳關鍵字）
   const companionSet = new Set<string>();
@@ -422,6 +432,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
 
   // 動態多人群體分帳計算
   let totalTWD = 0;
+  let totalTaxRefundTwd = 0;
   const paidTWD: Record<string, number> = {};
   const shareTWD: Record<string, number> = {};
   const proxyFrontedTWD: Record<string, number> = {};
@@ -460,8 +471,11 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     }
 
     const rawBillTwd = meta.customTwd || computeTwdAmount(amt, expCurr, fxRate, activeForeignCode);
-    // 自用真實旅費金額（若有代購扣除，只計算自用旅費 realTwd）：
+    // 自用真實旅費金額（若有代購或退稅扣除，只計算淨額 realTwd）：
     const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBillTwd;
+    if (meta.taxRefundTwd && meta.taxRefundTwd > 0) {
+      totalTaxRefundTwd += meta.taxRefundTwd;
+    }
 
     // 累計全旅程總花費：只計算自用真實旅費，徹底與外人代購代墊款脫鉤
     totalTWD += realTripTwd;
@@ -1864,11 +1878,18 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
               </div>
             </div>
 
-            <span className="font-mono text-xs font-bold text-slate-600">
-              {selectedCategoryFilter || selectedMemberFilter
-                ? `篩選小計: $${filteredSubtotalTwd.toLocaleString()} TWD`
-                : `總計: $${Math.round(totalTWD).toLocaleString()} TWD`}
-            </span>
+            <div className="flex items-center space-x-2">
+              {totalTaxRefundTwd > 0 && !selectedCategoryFilter && !selectedMemberFilter && (
+                <span className="text-[11px] font-black font-mono bg-emerald-50 text-emerald-700 border border-emerald-200 px-2 py-0.5 rounded-full whitespace-nowrap">
+                  已退稅 -NT${Math.round(totalTaxRefundTwd).toLocaleString()}
+                </span>
+              )}
+              <span className="font-mono text-xs font-bold text-slate-600">
+                {selectedCategoryFilter || selectedMemberFilter
+                  ? `篩選小計: $${filteredSubtotalTwd.toLocaleString()} TWD`
+                  : `總計: $${Math.round(totalTWD).toLocaleString()} TWD`}
+              </span>
+            </div>
           </div>
 
           {filteredExpenses.length === 0 && (
@@ -1924,6 +1945,11 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                         {meta.proxyTwd !== undefined && (
                           <span className="text-[10px] font-black font-mono bg-purple-50 text-purple-700 border border-purple-200/80 px-1.5 py-0.2 rounded whitespace-nowrap">
                             🛍️ 代墊 NT${meta.proxyTwd.toLocaleString()}
+                          </span>
+                        )}
+                        {meta.taxRefund !== undefined && meta.taxRefund > 0 && (
+                          <span className="text-[10px] font-black font-mono bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-1.5 py-0.2 rounded whitespace-nowrap">
+                            🏷️ 退稅 -{expCurr === 'TWD' ? `NT$${meta.taxRefund.toLocaleString()}` : `${meta.taxRefund.toLocaleString()} ${expCurr}`}{expCurr !== 'TWD' && meta.taxRefundTwd ? ` (-NT$${meta.taxRefundTwd.toLocaleString()})` : ''}
                           </span>
                         )}
                       </div>
@@ -1986,14 +2012,14 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                           {expCurr !== 'TWD' ? (
                             <div className="text-[10px] font-bold font-mono text-slate-400">
                               {meta.realTwd !== undefined
-                                ? `自用實質 NT$${meta.realTwd.toLocaleString()}`
+                                ? `${meta.taxRefund && !meta.proxyTwd ? '退稅後' : '自用實質'} NT$${meta.realTwd.toLocaleString()}`
                                 : meta.customTwd !== undefined
                                 ? `折算 NT$${meta.customTwd.toLocaleString()}`
                                 : `≈ $${amtTWD.toLocaleString()} TWD`}
                             </div>
                           ) : meta.realTwd !== undefined ? (
                             <div className="text-[10px] font-bold font-mono text-slate-400">
-                              自用 NT${meta.realTwd.toLocaleString()}
+                              {meta.taxRefund && !meta.proxyTwd ? '退稅後' : '自用'} NT${meta.realTwd.toLocaleString()}
                             </div>
                           ) : null}
                         </>
