@@ -5,6 +5,7 @@ import { TodoItem } from '@/types/trip';
 import { normalizeDateToYMD, parseYMD } from '@/lib/tripDate';
 import { getTodoDueDiffDays, getTodayRef } from '@/lib/todoUtils';
 import { Plus, CheckSquare, Check, Link2, ExternalLink, Eye, EyeOff } from 'lucide-react';
+import { PushNotificationButton } from '@/components/PushNotificationButton';
 
 interface TodoTabProps {
   data: TodoItem[];
@@ -158,29 +159,37 @@ export const TodoTab: React.FC<TodoTabProps> = ({
 
   return (
     <div className="space-y-4 pb-24">
-      {/* 頂部極簡進度與已完成切換列 */}
-      {totalCount > 0 && (
-        <div className="space-y-1.5 px-1">
-          <div className="flex items-center justify-between text-xs text-slate-400">
-            <div className="flex items-center space-x-2">
-              <span className="font-semibold text-slate-600">
-                {unfinishedCount === 0 ? '全部完成' : `待辦 ${unfinishedCount}`}
-              </span>
-              {doneCount > 0 && (
-                <>
-                  <span className="text-slate-300">·</span>
-                  <span className="font-mono text-[11px]">
-                    {doneCount}/{totalCount}
-                  </span>
-                </>
-              )}
-            </div>
+      {/* 頂部極簡進度、推播提醒與已完成切換列 */}
+      <div className="space-y-1.5 px-1">
+        <div className="flex items-center justify-between text-xs text-slate-400">
+          <div className="flex items-center space-x-2">
+            {totalCount > 0 ? (
+              <>
+                <span className="font-semibold text-slate-600">
+                  {unfinishedCount === 0 ? '全部完成' : `待辦 ${unfinishedCount}`}
+                </span>
+                {doneCount > 0 && (
+                  <>
+                    <span className="text-slate-300">·</span>
+                    <span className="font-mono text-[11px]">
+                      {doneCount}/{totalCount}
+                    </span>
+                  </>
+                )}
+              </>
+            ) : (
+              <span className="font-semibold text-slate-500">待辦清單</span>
+            )}
+          </div>
+
+          <div className="flex items-center space-x-1 -mr-1.5">
+            <PushNotificationButton />
 
             {doneCount > 0 && onToggleHideDone && (
               <button
                 type="button"
                 onClick={onToggleHideDone}
-                className="inline-flex items-center space-x-1 text-[11px] font-medium text-slate-400 hover:text-slate-700 transition-colors cursor-pointer py-0.5 px-1.5 -mr-1.5 rounded-md hover:bg-slate-100"
+                className="inline-flex items-center space-x-1 text-[11px] font-medium text-slate-400 hover:text-slate-700 transition-colors cursor-pointer py-0.5 px-1.5 rounded-md hover:bg-slate-100"
                 title={hideDone ? '顯示已完成' : '隱藏已完成'}
               >
                 {hideDone ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
@@ -188,7 +197,9 @@ export const TodoTab: React.FC<TodoTabProps> = ({
               </button>
             )}
           </div>
+        </div>
 
+        {totalCount > 0 && (
           <div className="h-0.5 w-full bg-slate-200/70 rounded-full overflow-hidden">
             <div
               className={`h-full transition-all duration-300 ${
@@ -197,8 +208,8 @@ export const TodoTab: React.FC<TodoTabProps> = ({
               style={{ width: `${progressPct}%` }}
             />
           </div>
-        </div>
-      )}
+        )}
+      </div>
 
       {/* Empty States or Grouped Checklist */}
       {totalCount === 0 ? (

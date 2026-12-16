@@ -10,11 +10,13 @@ import {
   ItineraryCategoryIcon,
 } from '@/lib/itineraryCategories';
 import { formatTimeOnBlur } from '@/lib/timeUtils';
+import { resolveDayInput } from '@/lib/tripDate';
 
 interface ItineraryModalProps {
   isOpen: boolean;
   item?: ItineraryItem | null;
   defaultDay?: string;
+  startDate?: string;
   existingCategories?: string[];
   onClose: () => void;
   onSave: (formData: any) => Promise<void>;
@@ -28,6 +30,7 @@ export const ItineraryModal: React.FC<ItineraryModalProps> = ({
   isOpen,
   item,
   defaultDay,
+  startDate,
   existingCategories = [],
   onClose,
   onSave,
@@ -81,9 +84,21 @@ export const ItineraryModal: React.FC<ItineraryModalProps> = ({
 
   if (!isOpen) return null;
 
+  const resolvedDay = resolveDayInput(day, startDate);
+
+  const handleDayBlur = () => {
+    if (resolvedDay && !resolvedDay.error && resolvedDay.dayLabel) {
+      setDay(resolvedDay.dayLabel);
+    }
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !day.trim()) return;
+    if (resolvedDay?.error) return;
+
+    const finalDay = resolvedDay?.dayLabel || day.trim();
+    if (!finalDay) return;
 
     // 存儲純淨文字名稱，不再包含 Emoji 前綴以維持資料庫一致
     const finalType = cleanCategoryName(categoryName);
@@ -93,7 +108,7 @@ export const ItineraryModal: React.FC<ItineraryModalProps> = ({
       await onSave({
         id: item?.id,
         rowIndex: item?.rowIndex || 0,
-        day: day.trim(),
+        day: finalDay,
         time: time.trim(),
         type: finalType,
         title: title.trim(),
@@ -162,14 +177,34 @@ export const ItineraryModal: React.FC<ItineraryModalProps> = ({
           {/* 2. 天數與時間 (50% / 50% 並排) */}
           <div className="grid grid-cols-2 gap-3">
             <div className="min-w-0">
-              <label className="block text-xs font-bold text-slate-700 mb-1">天數</label>
+              <div className="flex items-center justify-between gap-1 mb-1">
+                <label className="block text-xs font-bold text-slate-700 shrink-0">天數 / 日期</label>
+                {resolvedDay?.error ? (
+                  <span className="text-[11px] font-bold text-rose-500 truncate">
+                    {resolvedDay.error}
+                  </span>
+                ) : resolvedDay?.isDateInput && resolvedDay.dayLabel ? (
+                  <span className="text-[11px] font-bold text-emerald-600 truncate">
+                    → {resolvedDay.dayLabel}
+                  </span>
+                ) : resolvedDay?.displayDate ? (
+                  <span className="text-[11px] font-semibold text-slate-400 truncate">
+                    {resolvedDay.displayDate}
+                  </span>
+                ) : null}
+              </div>
               <input
                 type="text"
                 value={day}
                 onChange={(e) => setDay(e.target.value)}
-                placeholder="如 Day 1"
+                onBlur={handleDayBlur}
+                placeholder={startDate ? 'Day 1 或 2/24' : '如 Day 1'}
                 required
-                className="w-full min-w-0 appearance-none min-h-[38px] bg-slate-50 border border-slate-200 text-sm px-3.5 py-2 rounded-xl outline-none focus:ring-2 focus:ring-slate-900 focus:bg-white transition-all font-semibold"
+                className={`w-full min-w-0 appearance-none min-h-[38px] bg-slate-50 border text-[16px] sm:text-sm px-3.5 py-2 rounded-xl outline-none focus:ring-2 focus:bg-white transition-all font-semibold ${
+                  resolvedDay?.error
+                    ? 'border-rose-300 focus:ring-rose-500'
+                    : 'border-slate-200 focus:ring-slate-900'
+                }`}
               />
             </div>
             <div className="min-w-0">

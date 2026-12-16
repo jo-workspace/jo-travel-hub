@@ -1,4 +1,4 @@
-const CACHE_NAME = 'jo-travel-hub-offline-v1';
+const CACHE_NAME = 'jo-travel-hub-offline-v2';
 
 const PRECACHE_URLS = [
   '/',
@@ -199,4 +199,61 @@ self.addEventListener('fetch', (event) => {
       })
     );
   }
+});
+
+// 接收伺服器 Web Push 通知並顯示系統推播（支援 iOS 16.4+ 主畫面 PWA）
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Jo Travel Hub 待辦提醒',
+    body: '您有待辦事項即將到期',
+    url: '/',
+    tag: 'todo-reminder',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      payload = { ...payload, ...parsed };
+    } catch {
+      payload.body = event.data.text() || payload.body;
+    }
+  }
+
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      icon: '/apple-touch-icon.png',
+      badge: '/favicon.png',
+      tag: payload.tag || 'todo-reminder',
+      renotify: true,
+      data: {
+        url: payload.url || '/',
+      },
+    })
+  );
+});
+
+// 點擊通知時開啟或聚焦至對應旅程的待辦分頁
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const targetUrl = (event.notification.data && event.notification.data.url) || '/';
+
+  event.waitUntil(
+    self.clients
+      .matchAll({ type: 'window', includeUncontrolled: true })
+      .then((clientList) => {
+        const absoluteTarget = new URL(targetUrl, self.location.origin).href;
+        for (const client of clientList) {
+          if (client.url === absoluteTarget && 'focus' in client) {
+            return client.focus();
+          }
+        }
+        if (clientList.length > 0 && 'navigate' in clientList[0] && 'focus' in clientList[0]) {
+          return clientList[0].navigate(absoluteTarget).then(() => clientList[0].focus());
+        }
+        if (self.clients.openWindow) {
+          return self.clients.openWindow(absoluteTarget);
+        }
+      })
+  );
 });

@@ -1380,6 +1380,7 @@ export default function TripPage({ params }: PageProps) {
         isOpen={itineraryModalOpen}
         item={activeItineraryItem}
         defaultDay={defaultItineraryDay}
+        startDate={tripData.startDate}
         existingCategories={currentItineraryCategories}
         onClose={() => setItineraryModalOpen(false)}
         onSave={handleSaveItinerary}

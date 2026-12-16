@@ -197,3 +197,119 @@ export function computeAutoTripStatus(
   return '進行中';
 }
 
+export interface ResolvedDayInput {
+  dayLabel: string;
+  ymd?: string;
+  displayDate?: string; // 例：2/24 (三)
+  isDateInput: boolean;
+  error?: string;
+}
+
+const WEEKDAYS_ZH = ['日', '一', '二', '三', '四', '五', '六'];
+
+function formatShortZhDateFromUtcMs(ms: number): { ymd: string; displayDate: string } {
+  const dt = new Date(ms);
+  const y = dt.getUTCFullYear();
+  const m = dt.getUTCMonth() + 1;
+  const d = dt.getUTCDate();
+  const w = WEEKDAYS_ZH[dt.getUTCDay()];
+  const ymd = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  return { ymd, displayDate: `${m}/${d} (${w})` };
+}
+
+function makeValidatedUtcMs(y: number, m: number, d: number): number | null {
+  if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+  const ms = Date.UTC(y, m - 1, d);
+  const dt = new Date(ms);
+  if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== m - 1 || dt.getUTCDate() !== d) {
+    return null;
+  }
+  return ms;
+}
+
+/**
+ * 解析行程輸入框的天數或日期（支援 "2/24"、"02-24"、"2027/2/24"、"Day 3"、"3" 等）
+ * 並依據 startDate 雙向換算對應的 Day N 與日期預覽。
+ */
+export function resolveDayInput(raw: string, startDate?: string): ResolvedDayInput | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  const startNorm = normalizeDateToYMD(startDate);
+  const startMs = startNorm ? parseYMD(startNorm) : null;
+
+  // 1. 完整年月日 (YYYY/M/D, YYYY-M-D, YYYY.M.D)
+  const fullDateMatch = trimmed.match(/^(\d{4})[./-](\d{1,2})[./-](\d{1,2})$/);
+  if (fullDateMatch) {
+    const y = Number(fullDateMatch[1]);
+    const m = Number(fullDateMatch[2]);
+    const d = Number(fullDateMatch[3]);
+    const targetMs = makeValidatedUtcMs(y, m, d);
+    if (targetMs === null) {
+      return { dayLabel: '', isDateInput: true, error: '無效日期' };
+    }
+    const { ymd, displayDate } = formatShortZhDateFromUtcMs(targetMs);
+    if (startMs === null) {
+      return { dayLabel: '', ymd, displayDate, isDateInput: true, error: '請先設定出發日' };
+    }
+    const dayNum = Math.round((targetMs - startMs) / 86400000) + 1;
+    if (dayNum < 1) {
+      return { dayLabel: '', ymd, displayDate, isDateInput: true, error: '早於出發日' };
+    }
+    return { dayLabel: `Day ${dayNum}`, ymd, displayDate, isDateInput: true };
+  }
+
+  // 2. 月日簡寫 (M/D, M-D, M.D)
+  const shortDateMatch = trimmed.match(/^(\d{1,2})[./-](\d{1,2})$/);
+  if (shortDateMatch) {
+    const m = Number(shortDateMatch[1]);
+    const d = Number(shortDateMatch[2]);
+    if (startMs === null || !startNorm) {
+      return { dayLabel: '', isDateInput: true, error: '請先設定出發日' };
+    }
+    const startYear = Number(startNorm.slice(0, 4));
+    let targetMs = makeValidatedUtcMs(startYear, m, d);
+    if (targetMs === null) {
+      // 跨年閏日 2/29 檢查隔年
+      targetMs = makeValidatedUtcMs(startYear + 1, m, d);
+      if (targetMs === null) {
+        return { dayLabel: '', isDateInput: true, error: '無效日期' };
+      }
+    } else {
+      const diff = Math.round((targetMs - startMs) / 86400000);
+      // 若日期早於出發日超過 180 天（如 12 月出發、輸入 1 月），自動進位至隔年
+      if (diff < -180) {
+        const nextYearMs = makeValidatedUtcMs(startYear + 1, m, d);
+        if (nextYearMs !== null) {
+          targetMs = nextYearMs;
+        }
+      }
+    }
+    const { ymd, displayDate } = formatShortZhDateFromUtcMs(targetMs);
+    const dayNum = Math.round((targetMs - startMs) / 86400000) + 1;
+    if (dayNum < 1) {
+      return { dayLabel: '', ymd, displayDate, isDateInput: true, error: '早於出發日' };
+    }
+    return { dayLabel: `Day ${dayNum}`, ymd, displayDate, isDateInput: true };
+  }
+
+  // 3. 天數格式 ("Day 3", "day3", "3")
+  const dayMatch = trimmed.match(/^(?:day\s*)?(\d+)$/i);
+  if (dayMatch) {
+    const dayNum = Number(dayMatch[1]);
+    if (dayNum < 1) {
+      return { dayLabel: '', isDateInput: false, error: '天數需大於 0' };
+    }
+    const dayLabel = `Day ${dayNum}`;
+    if (startMs !== null) {
+      const targetMs = startMs + (dayNum - 1) * 86400000;
+      const { ymd, displayDate } = formatShortZhDateFromUtcMs(targetMs);
+      return { dayLabel, ymd, displayDate, isDateInput: false };
+    }
+    return { dayLabel, isDateInput: false };
+  }
+
+  // 4. 其他自訂文字，維持原樣
+  return { dayLabel: trimmed, isDateInput: false };
+}
+
