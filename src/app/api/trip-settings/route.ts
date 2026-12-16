@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { AUTH_COOKIE_NAME, verifyAuthToken, getShareCookieName, verifyCompanionShareToken } from '@/lib/auth';
+import { AUTH_COOKIE_NAME, verifyAuthToken } from '@/lib/auth';
 
 export const runtime = 'nodejs';
 
@@ -17,8 +17,7 @@ export async function POST(req: NextRequest) {
     }
 
     const authCookie = req.cookies.get(AUTH_COOKIE_NAME)?.value;
-    const shareCookie = req.cookies.get(getShareCookieName(body.tripId))?.value;
-    if (!verifyAuthToken(authCookie) && !verifyCompanionShareToken(body.tripId, shareCookie)) {
+    if (!verifyAuthToken(authCookie)) {
       return NextResponse.json({ error: '未授權' }, { status: 401 });
     }
 
@@ -42,6 +41,7 @@ export async function POST(req: NextRequest) {
       flights,
       coupons,
       climateGuide,
+      budgetCaps,
     } = body;
 
     const iconToSave = customIcon !== undefined ? customIcon : svgIcon;
@@ -84,6 +84,7 @@ export async function POST(req: NextRequest) {
       .replace(/<!--ACCOMMODATIONS_START-->[\s\S]*?<!--ACCOMMODATIONS_END-->/g, '')
       .replace(/<!--FLIGHTS_START-->[\s\S]*?<!--FLIGHTS_END-->/g, '')
       .replace(/<!--CLIMATE_GUIDE_START-->[\s\S]*?<!--CLIMATE_GUIDE_END-->/g, '')
+      .replace(/<!--BUDGET_CAPS_START-->[\s\S]*?<!--BUDGET_CAPS_END-->/g, '')
       .trim();
 
     let finalTripNote = baseNote;
@@ -128,12 +129,13 @@ export async function POST(req: NextRequest) {
       if (oldTw) finalTripNote += `\n${oldTw[0]}`;
     }
 
-    // (D) 處理 COUPONS, ACCOMMODATIONS, FLIGHTS, CLIMATE_GUIDE 標籤
+    // (D) 處理 COUPONS, ACCOMMODATIONS, FLIGHTS, CLIMATE_GUIDE, BUDGET_CAPS 標籤
     const metaPayloads: Record<string, any> = {
       ACCOMMODATIONS: accommodations,
       FLIGHTS: flights,
       COUPONS: coupons,
       CLIMATE_GUIDE: climateGuide,
+      BUDGET_CAPS: budgetCaps,
     };
 
     for (const [tag, val] of Object.entries(metaPayloads)) {
@@ -143,7 +145,9 @@ export async function POST(req: NextRequest) {
 
       if (val !== undefined) {
         // 使用者/客戶端有明確傳入
-        const hasContent = Array.isArray(val) ? val.length > 0 : Boolean(val);
+        const hasContent = Array.isArray(val)
+          ? val.length > 0
+          : (val && typeof val === 'object' ? Object.keys(val).length > 0 : Boolean(val));
         if (hasContent) {
           try {
             const jsonStr = JSON.stringify(val);

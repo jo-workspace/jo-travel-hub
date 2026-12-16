@@ -1,12 +1,14 @@
 'use client';
 
 import React, { useState } from 'react';
-import { ShoppingItem, CouponItem } from '@/types/trip';
-import { computeTwdAmount } from '@/components/tabs/ExpensesTab';
-import { Plus, Edit3, Link as LinkIcon, Ticket, Maximize2, ChevronDown, ChevronUp, Sparkles } from 'lucide-react';
+import { ShoppingItem, CouponItem, ExpenseItem, PersonalBudgetCaps } from '@/types/trip';
+import { computeTwdAmount, parseExpenseMeta, parseSplitWeights } from '@/components/tabs/ExpensesTab';
+import { Plus, Edit3, Link as LinkIcon, Ticket, Maximize2, ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react';
 
 interface ShoppingTabProps {
   data: ShoppingItem[];
+  expenses?: ExpenseItem[];
+  budgetCaps?: PersonalBudgetCaps;
   coupons?: CouponItem[];
   foreignCurrency?: string;
   fxRate: number;
@@ -136,6 +138,8 @@ export const sortShoppingItemsByPriceDesc = (a: ShoppingItem, b: ShoppingItem): 
 
 export const ShoppingTab: React.FC<ShoppingTabProps> = ({
   data,
+  expenses = [],
+  budgetCaps = {},
   coupons = [],
   foreignCurrency = '',
   fxRate,
@@ -218,8 +222,165 @@ export const ShoppingTab: React.FC<ShoppingTabProps> = ({
   const personalPlannedTwd = Math.round(computeTwdAmount(personalPlannedTotal, foreignCurrency, fxRate, foreignCurrency));
   const proxyPlannedTwd = Math.round(computeTwdAmount(proxyPlannedTotal, foreignCurrency, fxRate, foreignCurrency));
 
+  // 計算個人購物停手線（雙軌：已記帳自用購物 ＋ 清單待買個人預估）
+  const shoppingCapInfo = React.useMemo(() => {
+    const candidateMember =
+      selectedPerson !== ALL_PEOPLE && (budgetCaps?.[selectedPerson]?.['🛒'] || 0) > 0
+        ? selectedPerson
+        : (budgetCaps?.['Jo']?.['🛒'] || 0) > 0
+          ? 'Jo'
+          : members.find((m) => (budgetCaps?.[m]?.['🛒'] || 0) > 0);
+
+    if (!candidateMember) return null;
+    const capTwd = budgetCaps?.[candidateMember]?.['🛒'] || 0;
+    if (capTwd <= 0) return null;
+
+    // 軌道 1：已記帳個人自用購物淨額（已排除代購與退稅）
+    let actualTwd = 0;
+    expenses.forEach((exp) => {
+      if (exp.item && exp.item.includes('系統結清')) return;
+      if (exp.category !== '🛒') return;
+      const amt = typeof exp.amount === 'number' ? exp.amount : parseFloat(exp.amount) || 0;
+      const expCurr = (exp.currency || activeCurrencyCode).toUpperCase();
+      const meta = parseExpenseMeta(exp.note);
+      const rawBillTwd = meta.customTwd || computeTwdAmount(amt, expCurr, fxRate, activeCurrencyCode);
+      const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBillTwd;
+      if (realTripTwd <= 0) return;
+
+      const weights = parseSplitWeights(exp.split ? exp.split.trim() : '均分', members);
+      const totalW = Object.values(weights).reduce((a, b) => a + b, 0);
+      const mW = weights[candidateMember] || 0;
+      if (totalW > 0 && mW > 0) {
+        actualTwd += realTripTwd * (mW / totalW);
+      }
+    });
+
+    // 軌道 2：清單中尚未購買之該成員自用預估（排除已買、略過與代購）
+    let pendingPersonalForeign = 0;
+    data.forEach((item) => {
+      const isIgnored = item.isIgnored || item.purchaseStatus === 'ignored';
+      if (item.isDone || isIgnored) return;
+      const price = item.price || 0;
+      if (price <= 0) return;
+      const tags = parseRecipientTags(item.forWhom, members);
+      tags.forEach((t) => {
+        if (t.isProxy) return;
+        const name = t.name.trim();
+        if (name === candidateMember || (candidateMember === 'Jo' && name === '自己')) {
+          pendingPersonalForeign += price * t.quantity;
+        } else if (name === '公用' && members.length > 0) {
+          pendingPersonalForeign += (price * t.quantity) / members.length;
+        }
+      });
+    });
+
+    const actualRounded = Math.round(actualTwd);
+    const pendingRounded = Math.round(
+      computeTwdAmount(pendingPersonalForeign, foreignCurrency, fxRate, foreignCurrency)
+    );
+    const projectedRounded = actualRounded + pendingRounded;
+    const remainingActual = Math.round(capTwd - actualRounded);
+    const remainingProjected = Math.round(capTwd - projectedRounded);
+
+    return {
+      member: candidateMember,
+      capTwd,
+      actualTwd: actualRounded,
+      pendingTwd: pendingRounded,
+      projectedTwd: projectedRounded,
+      remainingActual,
+      remainingProjected,
+      actualPct: Math.min(100, Math.round((actualRounded / capTwd) * 100)),
+      projectedPct: Math.min(100, Math.round((projectedRounded / capTwd) * 100)),
+    };
+  }, [selectedPerson, budgetCaps, members, expenses, data, activeCurrencyCode, foreignCurrency, fxRate]);
+
   return (
     <div className="space-y-4 pb-20">
+      {/* 個人購物停手線（雙軌水位：已記帳實績 ＋ 清單待買預估） */}
+      {shoppingCapInfo && (
+        <div
+          className={`rounded-2xl p-3.5 border shadow-2xs space-y-2 ${
+            shoppingCapInfo.remainingActual < 0
+              ? 'bg-rose-50/80 border-rose-200/80'
+              : shoppingCapInfo.remainingProjected < 0
+                ? 'bg-amber-50/80 border-amber-200/80'
+                : 'bg-white border-slate-200/80'
+          }`}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center space-x-1.5 min-w-0">
+              <Target
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  shoppingCapInfo.remainingActual < 0
+                    ? 'text-rose-500'
+                    : shoppingCapInfo.remainingProjected < 0
+                      ? 'text-amber-500'
+                      : 'text-emerald-600'
+                }`}
+              />
+              <span className="text-xs font-extrabold text-slate-900 truncate">
+                {shoppingCapInfo.member} 購物上限
+              </span>
+              <span className="text-[11px] font-mono font-bold text-slate-400 shrink-0">
+                ${shoppingCapInfo.actualTwd.toLocaleString()} / ${shoppingCapInfo.capTwd.toLocaleString()}
+              </span>
+            </div>
+            <span
+              className={`text-xs font-mono font-black shrink-0 ${
+                shoppingCapInfo.remainingActual < 0
+                  ? 'text-rose-600'
+                  : shoppingCapInfo.actualTwd / shoppingCapInfo.capTwd >= 0.8
+                    ? 'text-amber-600'
+                    : 'text-emerald-600'
+              }`}
+            >
+              {shoppingCapInfo.remainingActual < 0
+                ? `超支 $${Math.abs(shoppingCapInfo.remainingActual).toLocaleString()}`
+                : `剩 $${shoppingCapInfo.remainingActual.toLocaleString()}`}
+            </span>
+          </div>
+
+          {/* Dual-track Progress Bar */}
+          <div className="relative h-2 w-full bg-slate-100 rounded-full overflow-hidden">
+            {shoppingCapInfo.pendingTwd > 0 && (
+              <div
+                className={`absolute inset-y-0 left-0 rounded-full transition-all ${
+                  shoppingCapInfo.remainingProjected < 0 ? 'bg-rose-300/75' : 'bg-amber-300/75'
+                }`}
+                style={{ width: `${shoppingCapInfo.projectedPct}%` }}
+              />
+            )}
+            <div
+              className={`relative h-full rounded-full transition-all ${
+                shoppingCapInfo.remainingActual < 0
+                  ? 'bg-rose-500'
+                  : shoppingCapInfo.actualTwd / shoppingCapInfo.capTwd >= 0.8
+                    ? 'bg-amber-500'
+                    : 'bg-emerald-500'
+              }`}
+              style={{ width: `${shoppingCapInfo.actualPct}%` }}
+            />
+          </div>
+
+          {shoppingCapInfo.pendingTwd > 0 && (
+            <div className="flex items-center justify-between text-[10px] font-bold">
+              <span className="text-slate-500">
+                含清單待買 +NT${shoppingCapInfo.pendingTwd.toLocaleString()}
+              </span>
+              <span
+                className={`font-mono ${
+                  shoppingCapInfo.remainingProjected < 0 ? 'text-rose-600 font-black' : 'text-slate-500'
+                }`}
+              >
+                {shoppingCapInfo.remainingProjected < 0
+                  ? `預估將超支 $${Math.abs(shoppingCapInfo.remainingProjected).toLocaleString()}`
+                  : `預估剩 $${shoppingCapInfo.remainingProjected.toLocaleString()}`}
+              </span>
+            </div>
+          )}
+        </div>
+      )}
       {/* Top Stat Cards: 自用伴手禮預估 vs 代購代墊預估 */}
       <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
         <div className="bg-white border border-slate-200/70 rounded-2xl p-3 shadow-2xs">

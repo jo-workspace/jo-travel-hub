@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, use, useMemo } from 'react';
 import { notFound, useRouter, useSearchParams } from 'next/navigation';
 import { TRIPS, TripConfig } from '@/config/trips';
-import { AllTripData, ItineraryItem, TodoItem, PackingItem, ShoppingItem, ExpenseItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, FlightType, ClimateGuide } from '@/types/trip';
+import { AllTripData, ItineraryItem, TodoItem, PackingItem, ShoppingItem, ExpenseItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, FlightType, ClimateGuide, PersonalBudgetCaps } from '@/types/trip';
 import { TabType, Sidebar } from '@/components/Sidebar';
 import { MobileNav } from '@/components/MobileNav';
 import { Header } from '@/components/Header';
@@ -115,23 +115,9 @@ export default function TripPage({ params }: PageProps) {
     const url = `${window.location.origin}/trip/${tripId}?tab=${currentTab}`;
     try {
       await navigator.clipboard.writeText(url);
-      showToast('已複製完整連結！');
+      showToast('已複製旅程連結！');
     } catch {
       showToast(`複製失敗，請手動複製：${url}`);
-    }
-  };
-
-  const handleShareCompanion = async () => {
-    try {
-      const res = await fetch(`/api/share-link?tripId=${encodeURIComponent(tripId)}`);
-      if (!res.ok) throw new Error('無法產生分享連結');
-      const { token } = await res.json();
-      const shareTab = currentTab === 'expenses' ? 'expenses' : 'itinerary';
-      const url = `${window.location.origin}/share/${tripId}?token=${encodeURIComponent(token)}&tab=${shareTab}`;
-      await navigator.clipboard.writeText(url);
-      showToast('已複製旅伴連結（僅行程＋記帳）！');
-    } catch {
-      showToast('複製旅伴連結失敗，請重試');
     }
   };
   const [hideVisited, setHideVisited] = useState<boolean>(true);
@@ -150,6 +136,7 @@ export default function TripPage({ params }: PageProps) {
     tripNote: '',
     startDate: '',
     budgetTwd: 0,
+    budgetCaps: {},
     foreignCurrency: '',
     tripTitle: '',
     tripDates: '',
@@ -1083,6 +1070,21 @@ export default function TripPage({ params }: PageProps) {
     }
   };
 
+  const handleSaveBudgetCaps = async (nextCaps: PersonalBudgetCaps) => {
+    setTripData((prev) => ({
+      ...prev,
+      budgetCaps: nextCaps,
+    }));
+    try {
+      await updateTripSettings(tripId, { budgetCaps: nextCaps });
+      showToast('個人預算上限已更新 ✨');
+      fetchData(false);
+    } catch (err: any) {
+      showToast(`儲存失敗: ${err.message}`);
+      fetchData(false);
+    }
+  };
+
   const handleSaveTripNote = async (newNote: string) => {
     setTripData((prev) => ({
       ...prev,
@@ -1121,7 +1123,6 @@ export default function TripPage({ params }: PageProps) {
         onRefresh={() => fetchData(true)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         onShare={handleShare}
-        onShareCompanion={handleShareCompanion}
         isLoading={isLoading}
       />
 
@@ -1134,7 +1135,6 @@ export default function TripPage({ params }: PageProps) {
           onRefresh={() => fetchData(true)}
           onOpenSettings={() => setSettingsModalOpen(true)}
           onShare={handleShare}
-          onShareCompanion={handleShareCompanion}
           isLoading={isLoading}
           tripTitle={tripData.tripTitle || tripConfig.title}
           customIcon={tripData.customIcon || tripData.svgIcon}
@@ -1268,6 +1268,8 @@ export default function TripPage({ params }: PageProps) {
                   foreignCurrency={tripData.foreignCurrency || ''}
                   companions={tripData.companions}
                   timezone={tripData.timezone}
+                  budgetCaps={tripData.budgetCaps || {}}
+                  onSaveBudgetCaps={handleSaveBudgetCaps}
                   onAddExpense={handleAddExpense}
                   onDeleteExpense={handleDeleteExpense}
                   onOpenModal={(item) => {
@@ -1282,6 +1284,8 @@ export default function TripPage({ params }: PageProps) {
               {currentTab === 'shopping' && (
                 <ShoppingTab
                   data={tripData.shopping}
+                  expenses={tripData.expenses}
+                  budgetCaps={tripData.budgetCaps || {}}
                   coupons={tripData.coupons || []}
                   foreignCurrency={tripData.foreignCurrency || ''}
                   fxRate={tripData.fxRate}

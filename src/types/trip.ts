@@ -62,6 +62,8 @@ export interface ShoppingItem {
   isIgnored?: boolean;
 }
 
+export type PersonalBudgetCaps = Record<string, Record<string, number>>;
+
 export interface AllTripData {
   itinerary: ItineraryItem[];
   todo: TodoItem[];
@@ -72,6 +74,7 @@ export interface AllTripData {
   tripNote: string;
   startDate?: string;     // YYYY-MM-DD，旅程起始日，用於自動計算每天日期
   budgetTwd?: number;     // 總預算（台幣）
+  budgetCaps?: PersonalBudgetCaps; // 各成員彈性支出個人上限（TWD），例：{ Jo: { '🛒': 15000 } }
   tripTitle?: string;     // 旅程名稱（from trips table）
   tripDates?: string;     // 旅程日期顯示（from trips table）
   badgeText?: string;     // 旅程狀態（進行中 / 籌備中 / 已封存）

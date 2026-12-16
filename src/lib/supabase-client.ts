@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { AllTripData, ItineraryItem, TodoItem, PackingItem, ExpenseItem, ShoppingItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, ClimateGuide } from '@/types/trip';
+import { AllTripData, ItineraryItem, TodoItem, PackingItem, ExpenseItem, ShoppingItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, ClimateGuide, PersonalBudgetCaps } from '@/types/trip';
 import { TripConfig, TRIPS } from '@/config/trips';
 
 
@@ -574,6 +574,42 @@ export async function getAllData(bypassCache = false, tripId = 'la-2026'): Promi
     }
     if (!Array.isArray(flights)) flights = [];
 
+    // 解析跨裝置同步的個人彈性預算上限 (budgetCaps)
+    let budgetCaps: PersonalBudgetCaps = {};
+    const capsMatch = rawTripNote.match(/<!--BUDGET_CAPS_START-->([\s\S]*?)<!--BUDGET_CAPS_END-->/);
+    if (capsMatch && capsMatch[1].trim()) {
+      const inner = capsMatch[1].trim();
+      try {
+        const decoded = decodeURIComponent(atob(inner));
+        budgetCaps = JSON.parse(decoded);
+      } catch {
+        try {
+          budgetCaps = JSON.parse(decodeURIComponent(inner));
+        } catch {
+          try {
+            budgetCaps = JSON.parse(inner);
+          } catch (err) {
+            console.warn('Failed to parse budgetCaps from trip_note:', err);
+          }
+        }
+      }
+      if (typeof window !== 'undefined' && budgetCaps && typeof budgetCaps === 'object') {
+        try {
+          localStorage.setItem(`budgetCaps_${tripId}`, JSON.stringify(budgetCaps));
+        } catch {}
+      }
+    } else if (!settingsData) {
+      try {
+        const local = typeof window !== 'undefined' ? localStorage.getItem(`budgetCaps_${tripId}`) : null;
+        if (local) budgetCaps = JSON.parse(local);
+      } catch (err) {
+        console.warn('Failed to parse budgetCaps from localStorage:', err);
+      }
+    }
+    if (!budgetCaps || typeof budgetCaps !== 'object' || Array.isArray(budgetCaps)) {
+      budgetCaps = {};
+    }
+
     // 清理 tripNote 移除所有隱藏標籤
     tripNote = rawTripNote
       .replace(/<!--(CUSTOM|SVG)_ICON_START-->[\s\S]*?<!--(CUSTOM|SVG)_ICON_END-->/g, '')
@@ -583,6 +619,7 @@ export async function getAllData(bypassCache = false, tripId = 'la-2026'): Promi
       .replace(/<!--ACCOMMODATIONS_START-->[\s\S]*?<!--ACCOMMODATIONS_END-->/g, '')
       .replace(/<!--FLIGHTS_START-->[\s\S]*?<!--FLIGHTS_END-->/g, '')
       .replace(/<!--CLIMATE_GUIDE_START-->[\s\S]*?<!--CLIMATE_GUIDE_END-->/g, '')
+      .replace(/<!--BUDGET_CAPS_START-->[\s\S]*?<!--BUDGET_CAPS_END-->/g, '')
       .trim();
 
     const foreignCurrency = settingsData?.foreign_currency !== undefined && settingsData?.foreign_currency !== null ? settingsData.foreign_currency : '';
@@ -618,6 +655,7 @@ export async function getAllData(bypassCache = false, tripId = 'la-2026'): Promi
       tripNote,
       startDate,
       budgetTwd,
+      budgetCaps,
       foreignCurrency,
       companions,
       tripTitle,
@@ -677,6 +715,7 @@ export async function updateTripSettings(
     startDate?: string;
     fxRate?: number;
     budgetTwd?: number;
+    budgetCaps?: PersonalBudgetCaps;
     tripNote?: string;
     foreignCurrency?: string;
     companions?: string;
@@ -718,6 +757,9 @@ export async function updateTripSettings(
     }
     if (settings.isTaiwanTrip !== undefined) {
       localStorage.setItem(`isTaiwanTrip_${tripId}`, settings.isTaiwanTrip ? 'true' : 'false');
+    }
+    if (settings.budgetCaps !== undefined) {
+      localStorage.setItem(`budgetCaps_${tripId}`, JSON.stringify(settings.budgetCaps));
     }
   }
 }

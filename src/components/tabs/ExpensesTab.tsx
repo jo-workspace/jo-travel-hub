@@ -1,11 +1,12 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { ExpenseItem, ShoppingItem } from '@/types/trip';
+import { ExpenseItem, ShoppingItem, PersonalBudgetCaps } from '@/types/trip';
 import { getShoppingItemTotal, parseRecipientTags, inferOwnerFromName } from '@/components/tabs/ShoppingTab';
 import { getTodayInTimezone } from '@/lib/tripDate';
 import { TaxRefundModal } from '@/components/modals/TaxRefundModal';
-import { Plus, Trash2, Banknote, DollarSign, Users, HandCoins, Copy, Check, PieChart, ChevronDown, ChevronUp, Tag } from 'lucide-react';
+import { BudgetCapModal } from '@/components/modals/BudgetCapModal';
+import { Plus, Trash2, Banknote, DollarSign, Users, Copy, Check, PieChart, ChevronDown, ChevronUp, Tag, Target } from 'lucide-react';
 
 interface ExpensesTabProps {
   data: ExpenseItem[];
@@ -14,6 +15,8 @@ interface ExpensesTabProps {
   foreignCurrency?: string;
   companions?: string;
   timezone?: string;
+  budgetCaps?: PersonalBudgetCaps;
+  onSaveBudgetCaps?: (caps: PersonalBudgetCaps) => Promise<void>;
   onAddExpense: (formData: any) => Promise<void>;
   onDeleteExpense: (rowIndex: number, id?: string) => Promise<void>;
   onOpenModal?: (item?: ExpenseItem) => void;
@@ -301,6 +304,8 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   foreignCurrency = '',
   companions = 'Jo, Will',
   timezone,
+  budgetCaps = {},
+  onSaveBudgetCaps,
   onAddExpense,
   onDeleteExpense,
   onOpenModal,
@@ -407,6 +412,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const [sortMode, setSortMode] = useState<'date' | 'amount'>('date');
   const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [isTaxRefundOpen, setIsTaxRefundOpen] = useState(false);
+  const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
 
   // 當時區變更時同步預設消費日期
   useEffect(() => {
@@ -566,6 +572,23 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const sortedCategories = Object.keys(categoryTotals).sort(
     (a, b) => (categoryTotals[b] || 0) - (categoryTotals[a] || 0)
   );
+
+  // 個人預算上限顯示對象（優先跟隨目前篩選成員，否則預設 Jo）
+  const defaultCapMember = members.includes('Jo') ? 'Jo' : members[0];
+  const activeCapMember = selectedMemberFilter || defaultCapMember;
+  const activeMemberCaps = budgetCaps?.[activeCapMember] || {};
+  const CAP_DISPLAY_ORDER = ['🛒', '🍔', '⚾', '❔'];
+  const activeCappedCategories = Object.keys(activeMemberCaps)
+    .filter((cat) => (activeMemberCaps[cat] || 0) > 0)
+    .sort((a, b) => {
+      const idxA = CAP_DISPLAY_ORDER.indexOf(a);
+      const idxB = CAP_DISPLAY_ORDER.indexOf(b);
+      return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
+    });
+  const hasAnyBudgetCaps = Object.values(budgetCaps || {}).some((mCaps) =>
+    Object.values(mCaps || {}).some((v) => v > 0)
+  );
+  const hasBaseballExpenses = Boolean(categoryTotals['⚾'] && categoryTotals['⚾'] > 0);
 
   // 支援依類別與成員個人花費篩選下方明細，並依指定模式（日期新到舊 / 金額大到小）排序
   const filteredExpenses = data
@@ -847,6 +870,49 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const realTwd = Math.max(0, rawTotalTwd - proxyTwdTotal);
 
   const liveTwdEst = Math.round(computeTwdAmount(parsedAmount, currency, fxRate, activeForeignCode));
+
+  // 快速記帳當下即時預算試算（依目前分攤方式算出目標個人份額）
+  const liveCapPreview = React.useMemo(() => {
+    if (realTwd <= 0) return null;
+    const targetMember =
+      splitMode === 'single'
+        ? selectedSingleMember
+        : members.includes('Jo') && (budgetCaps?.['Jo']?.[category] || 0) > 0
+          ? 'Jo'
+          : members.find((m) => (budgetCaps?.[m]?.[category] || 0) > 0);
+
+    if (!targetMember) return null;
+    const cap = budgetCaps?.[targetMember]?.[category] || 0;
+    if (cap <= 0) return null;
+
+    let memberRatio = 0;
+    if (splitMode === 'single') {
+      memberRatio = selectedSingleMember === targetMember ? 1 : 0;
+    } else if (splitMode === 'equal') {
+      memberRatio = members.length > 0 ? 1 / members.length : 1;
+    } else if (splitMode === 'weighted') {
+      const totalW = members.reduce((sum, m) => sum + (memberWeights[m] ?? 1), 0);
+      memberRatio = totalW > 0 ? (memberWeights[targetMember] ?? 1) / totalW : 0;
+    } else if (splitMode === 'exact') {
+      const totalA = members.reduce((sum, m) => sum + (parseFloat(memberAmounts[m]) || 0), 0);
+      const mAmt = parseFloat(memberAmounts[targetMember]) || 0;
+      memberRatio = totalA > 0 ? mAmt / totalA : 0;
+    }
+
+    const addTwd = Math.round(realTwd * memberRatio);
+    if (addTwd <= 0) return null;
+
+    const currentSpent = Math.round(categoryPersonShares[category]?.[targetMember] || 0);
+    const remainingBefore = Math.round(cap - currentSpent);
+    const remainingAfter = Math.round(cap - currentSpent - addTwd);
+    return {
+      member: targetMember,
+      cap,
+      remainingBefore,
+      remainingAfter,
+      ratioAfter: (currentSpent + addTwd) / cap,
+    };
+  }, [realTwd, splitMode, selectedSingleMember, members, budgetCaps, category, memberWeights, memberAmounts, categoryPersonShares]);
 
   const handleQuickSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1431,6 +1497,28 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
               />
             </div>
 
+            {/* Live Budget Cap Brake Preview */}
+            {liveCapPreview && (
+              <div
+                className={`flex items-center justify-between px-3 py-2 rounded-xl text-[11px] font-bold border ${
+                  liveCapPreview.remainingAfter < 0
+                    ? 'bg-rose-500/15 border-rose-400/40 text-rose-300'
+                    : liveCapPreview.ratioAfter >= 0.8
+                      ? 'bg-amber-400/15 border-amber-400/40 text-amber-300'
+                      : 'bg-slate-800/80 border-slate-700/80 text-slate-300'
+                }`}
+              >
+                <span className="truncate">
+                  {category} {liveCapPreview.member} 剩 NT${Math.max(0, liveCapPreview.remainingBefore).toLocaleString()}
+                </span>
+                <span className="font-mono font-black shrink-0 ml-2">
+                  {liveCapPreview.remainingAfter < 0
+                    ? `→ 將超支 NT$${Math.abs(liveCapPreview.remainingAfter).toLocaleString()}`
+                    : `→ 記完剩 NT$${liveCapPreview.remainingAfter.toLocaleString()}`}
+                </span>
+              </div>
+            )}
+
             {/* Submit Button */}
             <button
               type="submit"
@@ -1577,31 +1665,132 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
 
         {/* Right Column: Category Breakdown & Expense History List */}
         <div className="md:col-span-7 space-y-4">
-          {/* 類別 × 旅伴花費交叉統計透視表 (Category x Person Pivot Table) */}
-          {sortedCategories.length > 0 && totalTWD > 0 && (
+          {/* 類別 × 旅伴花費交叉統計透視表 ＋ 個人彈性預算上限 */}
+          {(sortedCategories.length > 0 && totalTWD > 0) || hasAnyBudgetCaps || onSaveBudgetCaps ? (
             <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
-              <div className="flex items-center justify-between pb-2 border-b border-slate-100">
+              <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <button
                   type="button"
                   onClick={() => setIsMatrixOpen(!isMatrixOpen)}
                   className="flex items-center space-x-1.5 text-xs font-extrabold text-slate-800 hover:text-amber-600 transition-colors cursor-pointer"
                 >
                   <PieChart className="w-4 h-4 text-amber-500" />
-                  <span>類別 × 旅伴花費統計</span>
+                  <span>{totalTWD > 0 ? '類別 × 旅伴花費統計' : '個人預算上限'}</span>
                   {isMatrixOpen ? (
                     <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                   ) : (
                     <ChevronDown className="w-3.5 h-3.5 text-slate-400" />
                   )}
                 </button>
-                <span className="text-[11px] font-bold font-mono px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/60">
-                  全旅程自用 NT$ {Math.round(totalTWD).toLocaleString()}
-                </span>
+                <div className="flex items-center space-x-1.5">
+                  {totalTWD > 0 && (
+                    <span className="text-[11px] font-bold font-mono px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200/60">
+                      自用 NT${Math.round(totalTWD).toLocaleString()}
+                    </span>
+                  )}
+                  {onSaveBudgetCaps && (
+                    <button
+                      type="button"
+                      onClick={() => setIsBudgetModalOpen(true)}
+                      className={`inline-flex items-center space-x-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer active:scale-95 ${
+                        activeCappedCategories.length > 0
+                          ? 'bg-slate-900 text-amber-400 border-slate-900 hover:bg-slate-800'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
+                      }`}
+                      title="設定個人彈性預算上限"
+                    >
+                      <Target className="w-3 h-3" />
+                      <span>{activeCappedCategories.length > 0 ? '上限' : '設上限'}</span>
+                    </button>
+                  )}
+                </div>
               </div>
 
               {isMatrixOpen && (
-                <div className="space-y-1.5">
-                  <div className="overflow-x-auto rounded-xl border border-slate-200/80 no-scrollbar">
+                <div className="space-y-3">
+                  {/* 個人彈性預算進度列 */}
+                  {activeCappedCategories.length > 0 && (
+                    <div className="space-y-2 bg-slate-50/80 border border-slate-200/70 rounded-xl p-3">
+                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
+                        <span>{activeCapMember} 個人額度</span>
+                        <span className="font-mono text-[10px] text-slate-400">個人自用淨額</span>
+                      </div>
+                      <div className="space-y-2">
+                        {activeCappedCategories.map((cat) => {
+                          const cap = activeMemberCaps[cat] || 0;
+                          const spent = Math.round(categoryPersonShares[cat]?.[activeCapMember] || 0);
+                          const remaining = Math.round(cap - spent);
+                          const pct = cap > 0 ? Math.min(100, Math.round((spent / cap) * 100)) : 0;
+                          const isOver = remaining < 0;
+                          const isWarn = !isOver && spent / cap >= 0.8;
+                          const isSelected = selectedCategoryFilter === cat && selectedMemberFilter === activeCapMember;
+
+                          return (
+                            <button
+                              key={`cap-${activeCapMember}-${cat}`}
+                              type="button"
+                              onClick={() => {
+                                if (isSelected) {
+                                  setSelectedCategoryFilter(null);
+                                  setSelectedMemberFilter(null);
+                                } else {
+                                  setSelectedCategoryFilter(cat);
+                                  setSelectedMemberFilter(activeCapMember);
+                                  setSortMode('amount');
+                                }
+                              }}
+                              className={`w-full text-left space-y-1 p-2 rounded-lg transition-all cursor-pointer border ${
+                                isSelected
+                                  ? 'bg-amber-50 border-amber-300'
+                                  : 'bg-white border-slate-200/60 hover:border-slate-300'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between text-xs">
+                                <span className="font-extrabold text-slate-800 flex items-center space-x-1">
+                                  <span>{cat}</span>
+                                  <span>{CATEGORY_EMOJIS[cat] || '其他'}</span>
+                                </span>
+                                <div className="flex items-center space-x-2 font-mono">
+                                  <span className="text-[11px] text-slate-400 font-bold">
+                                    ${spent.toLocaleString()} / ${cap.toLocaleString()}
+                                  </span>
+                                  <span
+                                    className={`text-xs font-black ${
+                                      isOver
+                                        ? 'text-rose-600'
+                                        : isWarn
+                                          ? 'text-amber-600'
+                                          : 'text-emerald-600'
+                                    }`}
+                                  >
+                                    {isOver
+                                      ? `超支 $${Math.abs(remaining).toLocaleString()}`
+                                      : `剩 $${remaining.toLocaleString()}`}
+                                  </span>
+                                </div>
+                              </div>
+                              <div className="h-1.5 w-full bg-slate-100 rounded-full overflow-hidden">
+                                <div
+                                  className={`h-full rounded-full transition-all ${
+                                    isOver
+                                      ? 'bg-rose-500'
+                                      : isWarn
+                                        ? 'bg-amber-400'
+                                        : 'bg-emerald-500'
+                                  }`}
+                                  style={{ width: `${pct}%` }}
+                                />
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {sortedCategories.length > 0 && totalTWD > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="overflow-x-auto rounded-xl border border-slate-200/80 no-scrollbar">
                     <table className="w-full text-xs text-left">
                       <thead className="bg-slate-50/90 text-slate-500 font-bold border-b border-slate-200/80">
                         <tr>
@@ -1766,9 +1955,11 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                     💡 點擊類別或人員可快速篩選
                   </p>
                 </div>
+                  )}
+                </div>
               )}
             </div>
-          )}
+          ) : null}
 
           {/* Keyword Search Input */}
           <div className="relative">
@@ -2084,6 +2275,18 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
         onClose={() => setIsTaxRefundOpen(false)}
         onSave={onAddExpense}
       />
+
+      {onSaveBudgetCaps && (
+        <BudgetCapModal
+          isOpen={isBudgetModalOpen}
+          members={members}
+          defaultMember={activeCapMember}
+          budgetCaps={budgetCaps}
+          showBaseballCategory={hasBaseballExpenses}
+          onClose={() => setIsBudgetModalOpen(false)}
+          onSave={onSaveBudgetCaps}
+        />
+      )}
     </div>
   );
 };

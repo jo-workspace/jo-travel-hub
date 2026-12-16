@@ -17,8 +17,6 @@ import {
   RefreshCw,
   Settings,
   Share2,
-  Users,
-  Link2,
 } from 'lucide-react';
 import { TodoBadgeSummary } from '@/lib/todoUtils';
 import HubSpaceSwitcherModal from './HubSpaceSwitcherModal';
@@ -36,7 +34,6 @@ interface SidebarProps {
   onRefresh?: () => void;
   onOpenSettings?: () => void;
   onShare?: () => void;
-  onShareCompanion?: () => void;
   isLoading?: boolean;
 }
 
@@ -51,11 +48,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onRefresh,
   onOpenSettings,
   onShare,
-  onShareCompanion,
   isLoading = false,
 }) => {
   const [isSwitcherOpen, setIsSwitcherOpen] = useState(false);
-  const [isShareMenuOpen, setIsShareMenuOpen] = useState(false);
 
   const tabs = [
     { id: 'itinerary', label: '行程', icon: Calendar },
@@ -175,76 +170,16 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {hideVisited ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
             </button>
 
-            {/* 2. Share Menu Toggle */}
-            {(onShare || onShareCompanion) && (
-              <div className="relative">
-                <button
-                  type="button"
-                  onClick={() => {
-                    if (onShare && onShareCompanion) {
-                      setIsShareMenuOpen((prev) => !prev);
-                    } else if (onShareCompanion) {
-                      onShareCompanion();
-                    } else if (onShare) {
-                      onShare();
-                    }
-                  }}
-                  className={`w-full h-9 rounded-xl flex items-center justify-center transition-all cursor-pointer active:scale-95 ${
-                    isShareMenuOpen
-                      ? 'bg-slate-800 text-white shadow-xs'
-                      : 'text-slate-400 hover:text-white hover:bg-slate-800/50'
-                  }`}
-                  title="分享旅程"
-                >
-                  <Share2 className="w-4 h-4" />
-                </button>
-
-                {isShareMenuOpen && (
-                  <>
-                    <div
-                      className="fixed inset-0 z-40"
-                      onClick={() => setIsShareMenuOpen(false)}
-                    />
-                    <div
-                      className="absolute bottom-11 left-0 w-48 bg-white rounded-2xl shadow-xl border border-slate-200/80 p-1.5 z-50 space-y-0.5 animate-scale-up"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      {onShareCompanion && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsShareMenuOpen(false);
-                            onShareCompanion();
-                          }}
-                          className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-left transition-colors cursor-pointer"
-                        >
-                          <Users className="w-4 h-4 text-amber-500 flex-shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-900">旅伴連結</div>
-                            <div className="text-[10px] text-slate-400 font-medium">僅行程 · 記帳</div>
-                          </div>
-                        </button>
-                      )}
-                      {onShare && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setIsShareMenuOpen(false);
-                            onShare();
-                          }}
-                          className="w-full flex items-center space-x-2.5 px-3 py-2 rounded-xl hover:bg-slate-100 text-left transition-colors cursor-pointer"
-                        >
-                          <Link2 className="w-4 h-4 text-slate-500 flex-shrink-0" />
-                          <div className="min-w-0">
-                            <div className="text-xs font-bold text-slate-700">完整連結</div>
-                            <div className="text-[10px] text-slate-400 font-medium">全部分頁 · 需登入</div>
-                          </div>
-                        </button>
-                      )}
-                    </div>
-                  </>
-                )}
-              </div>
+            {/* 2. Share Link */}
+            {onShare && (
+              <button
+                type="button"
+                onClick={onShare}
+                className="h-9 rounded-xl flex items-center justify-center text-slate-400 hover:text-white hover:bg-slate-800/50 transition-all cursor-pointer active:scale-95"
+                title="複製旅程連結"
+              >
+                <Share2 className="w-4 h-4" />
+              </button>
             )}
 
             {/* 3. Refresh Sync */}
