@@ -218,7 +218,7 @@ export function isGoogleMapsUrl(url?: string): boolean {
 /** 取得 Google Maps 網址專屬的快取 Key */
 export function getGeoCacheKey(url?: string): string | null {
   if (!url || !isGoogleMapsUrl(url)) return null;
-  return `geo_map_url_${url.trim().toLowerCase()}`;
+  return `geo_map_url_v2_${url.trim().toLowerCase()}`;
 }
 
 /** 同步解析景點座標（嚴格僅解析 Google Maps 網址，無網址一律回傳 null，不繪製任何地圖點） */
