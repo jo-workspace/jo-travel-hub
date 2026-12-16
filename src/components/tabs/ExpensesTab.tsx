@@ -225,7 +225,8 @@ export function parseSplitWeights(splitStr: string, members: string[]): Record<s
     parts.forEach((part) => {
       const [name, weightStr] = part.split(/[:：]/);
       const cleanName = (name || '').trim();
-      const w = parseFloat(weightStr) || 1;
+      const parsedW = parseFloat(weightStr);
+      const w = Number.isFinite(parsedW) ? parsedW : 1;
       if (cleanName) weights[cleanName] = w;
     });
     members.forEach((m) => {
@@ -996,8 +997,8 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
       finalSplit = activeAmounts.join(',');
     } else {
       // 權重/比例分攤模式
-      const activeWeights = members.map((m) => `${m}:${memberWeights[m] || 1}`);
-      const isAllOnes = members.every((m) => (memberWeights[m] || 1) === 1);
+      const activeWeights = members.map((m) => `${m}:${memberWeights[m] ?? 1}`);
+      const isAllOnes = members.every((m) => (memberWeights[m] ?? 1) === 1);
       if (isAllOnes) {
         finalSplit = '均分';
       } else {
