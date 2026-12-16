@@ -432,6 +432,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const [sortMode, setSortMode] = useState<'date' | 'amount'>('date');
   const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [isTaxRefundOpen, setIsTaxRefundOpen] = useState(false);
+  const [isUnrecordedHotelsOpen, setIsUnrecordedHotelsOpen] = useState(false);
 
   // 當時區變更時同步預設消費日期
   useEffect(() => {
@@ -1860,58 +1861,75 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                       </div>
                       )}
 
-                      {/* 已確認待記帳住宿（勾選直接轉正式記帳並自動替換） */}
+                      {/* 已確認待記帳住宿（預設收合為單列總額，點擊展開轉記帳） */}
                       {unrecordedHotels.length > 0 && (
-                        <div className="space-y-1.5 pt-1">
-                          <div className="flex items-center justify-between text-[11px] font-bold text-amber-800">
-                            <span>🏨 已確認待記帳住宿（勾選轉記帳）</span>
-                            <span className="font-mono text-[10px] text-amber-700/80">
-                              均分預估 NT${unrecordedHotelShareTwd.toLocaleString()}
+                        <div className="pt-1 space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => setIsUnrecordedHotelsOpen((prev) => !prev)}
+                            className="w-full flex items-center justify-between gap-2 bg-amber-50/70 hover:bg-amber-50 border border-amber-200/80 rounded-lg px-2.5 py-2 text-xs transition-all cursor-pointer"
+                          >
+                            <span className="font-bold text-amber-900 flex items-center space-x-1.5">
+                              <span>🏨</span>
+                              <span>待記帳住宿 ({unrecordedHotels.length})</span>
                             </span>
-                          </div>
-                          {unrecordedHotels.map(({ acc, totalTwd, memberShareTwd }) => (
-                            <div
-                              key={acc.id}
-                              className="flex items-center justify-between gap-2 bg-white border border-amber-200/80 rounded-lg px-2.5 py-2"
-                            >
-                              <button
-                                type="button"
-                                onClick={() => onRecordAccommodationExpense?.(acc)}
-                                className="flex items-center space-x-2 min-w-0 flex-1 text-left group cursor-pointer"
-                                title="點擊確認金額並轉為正式記帳（自動替換預估）"
-                              >
-                                <Square className="w-4 h-4 text-amber-500 group-hover:text-emerald-600 shrink-0 transition-colors" />
-                                <div className="min-w-0 flex-1">
-                                  <div className="text-xs font-extrabold text-slate-800 truncate group-hover:text-amber-700">
-                                    {acc.name}
-                                  </div>
-                                  <div className="text-[10px] font-mono text-slate-400 truncate">
-                                    {acc.checkInDate ? acc.checkInDate.slice(5) : ''} · 全額 ${totalTwd.toLocaleString()}
-                                    {members.length > 1 ? ` · 均分 $${memberShareTwd.toLocaleString()}` : ''}
-                                  </div>
-                                </div>
-                              </button>
-                              <div className="flex items-center space-x-1 shrink-0">
-                                <button
-                                  type="button"
-                                  onClick={() => onRecordAccommodationExpense?.(acc)}
-                                  className="px-2 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black cursor-pointer transition-all active:scale-95"
+                            <span className="flex items-center space-x-1.5 font-mono font-black text-amber-800 shrink-0">
+                              <span>NT${unrecordedHotelShareTwd.toLocaleString()}</span>
+                              {isUnrecordedHotelsOpen ? (
+                                <ChevronUp className="w-3.5 h-3.5 text-amber-600" />
+                              ) : (
+                                <ChevronDown className="w-3.5 h-3.5 text-amber-600" />
+                              )}
+                            </span>
+                          </button>
+
+                          {isUnrecordedHotelsOpen && (
+                            <div className="space-y-1.5">
+                              {unrecordedHotels.map(({ acc, totalTwd, memberShareTwd }) => (
+                                <div
+                                  key={acc.id}
+                                  className="flex items-center justify-between gap-2 bg-white border border-amber-200/80 rounded-lg px-2.5 py-2"
                                 >
-                                  記帳
-                                </button>
-                                {onSkipAccommodationAutoExpense && (
                                   <button
                                     type="button"
-                                    onClick={() => onSkipAccommodationAutoExpense(acc.id)}
-                                    className="p-1 text-slate-300 hover:text-slate-600 rounded transition-colors cursor-pointer"
-                                    title="已手動記過帳，略過此預估"
+                                    onClick={() => onRecordAccommodationExpense?.(acc)}
+                                    className="flex items-center space-x-2 min-w-0 flex-1 text-left group cursor-pointer"
+                                    title="點擊確認金額並轉為正式記帳（自動替換預估）"
                                   >
-                                    <X className="w-3.5 h-3.5" />
+                                    <Square className="w-4 h-4 text-amber-500 group-hover:text-emerald-600 shrink-0 transition-colors" />
+                                    <div className="min-w-0 flex-1">
+                                      <div className="text-xs font-extrabold text-slate-800 truncate group-hover:text-amber-700">
+                                        {acc.name}
+                                      </div>
+                                      <div className="text-[10px] font-mono text-slate-400 truncate">
+                                        {acc.checkInDate ? acc.checkInDate.slice(5) : ''} · 全額 ${totalTwd.toLocaleString()}
+                                        {members.length > 1 ? ` · 均分 $${memberShareTwd.toLocaleString()}` : ''}
+                                      </div>
+                                    </div>
                                   </button>
-                                )}
-                              </div>
+                                  <div className="flex items-center space-x-1 shrink-0">
+                                    <button
+                                      type="button"
+                                      onClick={() => onRecordAccommodationExpense?.(acc)}
+                                      className="px-2 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black cursor-pointer transition-all active:scale-95"
+                                    >
+                                      記帳
+                                    </button>
+                                    {onSkipAccommodationAutoExpense && (
+                                      <button
+                                        type="button"
+                                        onClick={() => onSkipAccommodationAutoExpense(acc.id)}
+                                        className="p-1 text-slate-300 hover:text-slate-600 rounded transition-colors cursor-pointer"
+                                        title="已手動記過帳，略過此預估"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              ))}
                             </div>
-                          ))}
+                          )}
                         </div>
                       )}
                     </div>
