@@ -200,7 +200,7 @@ export const ItineraryModal: React.FC<ItineraryModalProps> = ({
                 onBlur={handleDayBlur}
                 placeholder={startDate ? 'Day 1 或 2/24' : '如 Day 1'}
                 required
-                className={`w-full min-w-0 appearance-none min-h-[38px] bg-slate-50 border text-[16px] sm:text-sm px-3.5 py-2 rounded-xl outline-none focus:ring-2 focus:bg-white transition-all font-semibold ${
+                className={`w-full min-w-0 appearance-none min-h-[38px] bg-slate-50 border text-sm px-3.5 py-2 rounded-xl outline-none focus:ring-2 focus:bg-white transition-all font-semibold ${
                   resolvedDay?.error
                     ? 'border-rose-300 focus:ring-rose-500'
                     : 'border-slate-200 focus:ring-slate-900'
