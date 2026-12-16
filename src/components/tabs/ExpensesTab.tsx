@@ -434,6 +434,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [isTaxRefundOpen, setIsTaxRefundOpen] = useState(false);
   const [isUnrecordedHotelsOpen, setIsUnrecordedHotelsOpen] = useState(false);
+  const [isSettlementHistoryOpen, setIsSettlementHistoryOpen] = useState(false);
 
   // 當時區變更時同步預設消費日期
   useEffect(() => {
@@ -644,6 +645,11 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   }, 0);
   const unrecordedHotelShareTwd = unrecordedHotels.reduce((sum, h) => sum + h.memberShareTwd, 0);
   const projectedTotalTwd = Math.round(uncappedActualTwd + cappedProjectedTwd + unrecordedHotelShareTwd);
+
+  // 提取所有系統結清（轉帳對沖）紀錄，供結算卡片展開檢視、編輯或刪除
+  const settlementRecords = data
+    .filter((exp) => exp.item && exp.item.includes('系統結清'))
+    .sort((a, b) => (b.rowIndex || 0) - (a.rowIndex || 0));
 
   // 支援依類別與成員個人花費篩選下方明細，並依指定模式（日期新到舊 / 金額大到小）排序
   const filteredExpenses = data
@@ -1119,6 +1125,70 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                 <Banknote className="w-3.5 h-3.5" />
                 <span>一鍵結清</span>
               </button>
+            )}
+
+            {settlementRecords.length > 0 && (
+              <div className="pt-2.5 mt-2 border-t border-slate-700/70 text-left">
+                <button
+                  type="button"
+                  onClick={() => setIsSettlementHistoryOpen((prev) => !prev)}
+                  className="w-full flex items-center justify-between text-[11px] font-bold text-slate-400 hover:text-slate-200 transition-colors cursor-pointer px-1"
+                >
+                  <span>轉帳紀錄 ({settlementRecords.length})</span>
+                  {isSettlementHistoryOpen ? (
+                    <ChevronUp className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  )}
+                </button>
+
+                {isSettlementHistoryOpen && (
+                  <div className="mt-2 space-y-1.5">
+                    {settlementRecords.map((rec) => {
+                      const recAmt = typeof rec.amount === 'number' ? rec.amount : parseFloat(rec.amount) || 0;
+                      const recCurr = (rec.currency || 'TWD').toUpperCase();
+                      const recDate = getExpenseSortDate(rec);
+                      return (
+                        <div
+                          key={rec.id || rec.rowIndex}
+                          onClick={() => onOpenModal?.(rec)}
+                          className="flex items-center justify-between gap-2 bg-slate-950/50 hover:bg-slate-950/80 border border-slate-700/60 rounded-xl px-3 py-2 transition-all cursor-pointer"
+                          title="點擊編輯轉帳紀錄"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <div className="text-xs font-bold text-slate-100 truncate">
+                              {rec.paidBy} → {rec.split}
+                            </div>
+                            {recDate && (
+                              <div className="text-[10px] font-mono text-slate-400">
+                                {recDate}
+                              </div>
+                            )}
+                          </div>
+                          <div className="flex items-center space-x-2 shrink-0">
+                            <span className="text-xs font-mono font-black text-emerald-400">
+                              {recCurr === 'TWD' ? `NT$${Math.round(recAmt).toLocaleString()}` : `${recAmt.toLocaleString()} ${recCurr}`}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (confirm(`確定要刪除「${rec.paidBy} → ${rec.split} $${Math.round(recAmt).toLocaleString()}」這筆轉帳紀錄嗎？`)) {
+                                  onDeleteExpense(rec.rowIndex, rec.id);
+                                }
+                              }}
+                              className="p-1 text-slate-500 hover:text-rose-400 hover:bg-rose-500/10 rounded-lg transition-colors cursor-pointer"
+                              title="刪除轉帳紀錄"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
