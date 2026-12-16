@@ -72,7 +72,7 @@ export const ItineraryModal: React.FC<ItineraryModalProps> = ({
       setContent(item.content || '');
       setLinks(item.links || '');
     } else {
-      setDay(defaultDay && defaultDay !== 'ALL' ? defaultDay : 'Day 1');
+      setDay(defaultDay && defaultDay !== 'ALL' ? defaultDay : '');
       setTime('');
       setCategoryName('景點');
       setSelectedIconKey('map-pin');

@@ -209,7 +209,7 @@ export default function TripPage({ params }: PageProps) {
   // Modal states
   const [itineraryModalOpen, setItineraryModalOpen] = useState(false);
   const [activeItineraryItem, setActiveItineraryItem] = useState<ItineraryItem | null>(null);
-  const [defaultItineraryDay, setDefaultItineraryDay] = useState<string>('Day 1');
+  const [defaultItineraryDay, setDefaultItineraryDay] = useState<string>('');
 
   const [todoModalOpen, setTodoModalOpen] = useState(false);
   const [activeTodoItem, setActiveTodoItem] = useState<TodoItem | null>(null);
@@ -1241,7 +1241,7 @@ export default function TripPage({ params }: PageProps) {
                   onSaveTripNote={handleSaveTripNote}
                   onOpenModal={(item, initialDay) => {
                     setActiveItineraryItem(item || null);
-                    if (initialDay) setDefaultItineraryDay(initialDay);
+                    setDefaultItineraryDay(initialDay || '');
                     setItineraryModalOpen(true);
                   }}
                   onOpenLightbox={(img) => setLightboxUrl(img)}
