@@ -64,6 +64,11 @@ export interface ShoppingItem {
 
 export type PersonalBudgetCaps = Record<string, Record<string, number>>;
 
+export interface CustomExpenseCategory {
+  emoji: string;
+  label: string;
+}
+
 export interface AllTripData {
   itinerary: ItineraryItem[];
   todo: TodoItem[];
@@ -75,6 +80,7 @@ export interface AllTripData {
   startDate?: string;     // YYYY-MM-DD，旅程起始日，用於自動計算每天日期
   budgetTwd?: number;     // 總預算（台幣）
   budgetCaps?: PersonalBudgetCaps; // 各成員彈性支出個人上限（TWD），例：{ Jo: { '🛒': 15000 } }
+  customExpenseCategories?: CustomExpenseCategory[]; // 旅程專屬自訂記帳/預算分類
   tripTitle?: string;     // 旅程名稱（from trips table）
   tripDates?: string;     // 旅程日期顯示（from trips table）
   badgeText?: string;     // 旅程狀態（進行中 / 籌備中 / 已封存）
@@ -153,6 +159,7 @@ export interface AccommodationItem {
   bookingUrl?: string;
   mapUrl?: string;
   note?: string;
+  skipAutoExpense?: boolean; // 若已手動記帳，略過自動併入預計花費
   createdAt?: number;
 }
 

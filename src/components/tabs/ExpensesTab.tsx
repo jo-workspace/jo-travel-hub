@@ -1,22 +1,25 @@
 'use client';
 
 import React, { useState, useEffect } from 'react';
-import { ExpenseItem, ShoppingItem, PersonalBudgetCaps } from '@/types/trip';
+import { ExpenseItem, ShoppingItem, PersonalBudgetCaps, CustomExpenseCategory, AccommodationItem } from '@/types/trip';
 import { getShoppingItemTotal, parseRecipientTags, inferOwnerFromName } from '@/components/tabs/ShoppingTab';
 import { getTodayInTimezone } from '@/lib/tripDate';
 import { TaxRefundModal } from '@/components/modals/TaxRefundModal';
-import { BudgetCapModal } from '@/components/modals/BudgetCapModal';
-import { Plus, Trash2, Banknote, DollarSign, Users, Copy, Check, PieChart, ChevronDown, ChevronUp, Tag, Target } from 'lucide-react';
+import { Plus, Trash2, Banknote, DollarSign, Users, Copy, Check, PieChart, ChevronDown, ChevronUp, Tag, Target, Square, X } from 'lucide-react';
 
 interface ExpensesTabProps {
   data: ExpenseItem[];
   shopping: ShoppingItem[];
+  accommodations?: AccommodationItem[];
   fxRate: number;
   foreignCurrency?: string;
   companions?: string;
   timezone?: string;
   budgetCaps?: PersonalBudgetCaps;
-  onSaveBudgetCaps?: (caps: PersonalBudgetCaps) => Promise<void>;
+  customCategories?: CustomExpenseCategory[];
+  onOpenBudgetModal?: (defaultMember?: string) => void;
+  onRecordAccommodationExpense?: (acc: AccommodationItem) => void;
+  onSkipAccommodationAutoExpense?: (accId: string) => Promise<void>;
   onAddExpense: (formData: any) => Promise<void>;
   onDeleteExpense: (rowIndex: number, id?: string) => Promise<void>;
   onOpenModal?: (item?: ExpenseItem) => void;
@@ -45,6 +48,7 @@ export interface ExpenseMeta {
   realTwd?: number;        // 自用淨額 (台幣，已扣除代購與退稅)
   proxyShoppingRows?: number[]; // 關聯之購物清單 rowIndex
   date?: string;           // 消費日期 YYYY-MM-DD
+  accId?: string;          // 關聯之已確認住宿 ID（轉記帳後自動替換預估）
   cleanNote: string;
 }
 
@@ -64,6 +68,7 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
   let realTwd: number | undefined;
   let proxyShoppingRows: number[] | undefined;
   let date: string | undefined;
+  let accId: string | undefined;
 
   if (metaMatch) {
     if (metaMatch[1]) {
@@ -82,6 +87,7 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
         else if (key === 'REAL_AMT') realAmount = parseFloat(val);
         else if (key === 'REAL_TWD') realTwd = parseFloat(val);
         else if (key === 'DATE') date = val;
+        else if (key === 'ACC_ID') accId = val;
         else if (key === 'PROXY_ROWS') {
           proxyShoppingRows = val.split(/[|;]/).map((n) => parseInt(n, 10)).filter(Boolean);
         }
@@ -108,6 +114,7 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
     realTwd: realTwd !== undefined && !isNaN(realTwd) ? realTwd : undefined,
     proxyShoppingRows,
     date,
+    accId,
     cleanNote: clean,
   };
 }
@@ -126,6 +133,7 @@ export function buildExpenseNote(
     realTwd?: number;
     proxyShoppingRows?: number[];
     date?: string;
+    accId?: string;
   }
 ): string {
   const metaParts: string[] = [];
@@ -138,6 +146,7 @@ export function buildExpenseNote(
   if (meta.realAmount !== undefined && meta.realAmount >= 0) metaParts.push(`REAL_AMT=${meta.realAmount}`);
   if (meta.realTwd !== undefined && meta.realTwd >= 0) metaParts.push(`REAL_TWD=${meta.realTwd}`);
   if (meta.date) metaParts.push(`DATE=${meta.date}`);
+  if (meta.accId) metaParts.push(`ACC_ID=${meta.accId}`);
   if (meta.proxyShoppingRows && meta.proxyShoppingRows.length > 0) {
     metaParts.push(`PROXY_ROWS=${meta.proxyShoppingRows.join('|')}`);
   }
@@ -300,18 +309,29 @@ export function getExpenseSortAmount(
 export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   data,
   shopping,
+  accommodations = [],
   fxRate = 1,
   foreignCurrency = '',
   companions = 'Jo, Will',
   timezone,
   budgetCaps = {},
-  onSaveBudgetCaps,
+  customCategories = [],
+  onOpenBudgetModal,
+  onRecordAccommodationExpense,
+  onSkipAccommodationAutoExpense,
   onAddExpense,
   onDeleteExpense,
   onOpenModal,
   onUpdateShoppingPrice,
   onToggleShopping,
 }) => {
+  const categoryLabelMap = React.useMemo(() => {
+    const map: Record<string, string> = { ...CATEGORY_EMOJIS };
+    customCategories.forEach((c) => {
+      if (c.emoji && c.label) map[c.emoji] = c.label;
+    });
+    return map;
+  }, [customCategories]);
   const hasForeignCurrency = Boolean(foreignCurrency && foreignCurrency.toUpperCase() !== 'TWD');
   const activeForeignCode = hasForeignCurrency ? foreignCurrency.toUpperCase() : 'TWD';
   const fxLabel = hasForeignCurrency ? formatFxRateLabel(fxRate, activeForeignCode) : '';
@@ -412,7 +432,6 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const [sortMode, setSortMode] = useState<'date' | 'amount'>('date');
   const [keywordFilter, setKeywordFilter] = useState<string>('');
   const [isTaxRefundOpen, setIsTaxRefundOpen] = useState(false);
-  const [isBudgetModalOpen, setIsBudgetModalOpen] = useState(false);
 
   // 當時區變更時同步預設消費日期
   useEffect(() => {
@@ -588,7 +607,41 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
   const hasAnyBudgetCaps = Object.values(budgetCaps || {}).some((mCaps) =>
     Object.values(mCaps || {}).some((v) => v > 0)
   );
-  const hasBaseballExpenses = Boolean(categoryTotals['⚾'] && categoryTotals['⚾'] > 0);
+
+  // 已確認但尚未轉為正式記帳的住宿清單（避免與已記帳重複計算）
+  const recordedAccIds = new Set<string>();
+  data.forEach((exp) => {
+    const meta = parseExpenseMeta(exp.note);
+    if (meta.accId) recordedAccIds.add(meta.accId);
+  });
+
+  const unrecordedHotels = accommodations
+    .filter(
+      (acc) =>
+        acc.status === 'confirmed' &&
+        (acc.price || 0) > 0 &&
+        !acc.skipAutoExpense &&
+        !recordedAccIds.has(acc.id)
+    )
+    .map((acc) => {
+      const curr = (acc.currency || activeForeignCode).toUpperCase();
+      const totalTwd = Math.round(computeTwdAmount(acc.price || 0, curr, fxRate, activeForeignCode));
+      const memberShareTwd = Math.round(totalTwd / Math.max(1, members.length));
+      return { acc, totalTwd, memberShareTwd };
+    });
+
+  // 整趟個人預計總花費 = 未設上限分類實績(剛需) + 已確認待記帳住宿個人預估 + 有設上限分類 max(已花, 上限)
+  const uncappedActualTwd = Object.keys(categoryPersonShares).reduce((sum, cat) => {
+    if ((activeMemberCaps[cat] || 0) > 0) return sum;
+    return sum + (categoryPersonShares[cat]?.[activeCapMember] || 0);
+  }, 0);
+  const cappedProjectedTwd = activeCappedCategories.reduce((sum, cat) => {
+    const cap = activeMemberCaps[cat] || 0;
+    const spent = categoryPersonShares[cat]?.[activeCapMember] || 0;
+    return sum + Math.max(spent, cap);
+  }, 0);
+  const unrecordedHotelShareTwd = unrecordedHotels.reduce((sum, h) => sum + h.memberShareTwd, 0);
+  const projectedTotalTwd = Math.round(uncappedActualTwd + cappedProjectedTwd + unrecordedHotelShareTwd);
 
   // 支援依類別與成員個人花費篩選下方明細，並依指定模式（日期新到舊 / 金額大到小）排序
   const filteredExpenses = data
@@ -1247,18 +1300,18 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
               )}
 
             {/* Category Emoji Selector */}
-            <div className="bg-slate-800/80 p-1.5 rounded-xl grid grid-cols-7 gap-1">
-              {Object.keys(CATEGORY_EMOJIS).map((catEmoji) => {
+            <div className="bg-slate-800/80 p-1.5 rounded-xl flex flex-wrap gap-1">
+              {Object.keys(categoryLabelMap).map((catEmoji) => {
                 const isSelected = category === catEmoji;
                 return (
                   <button
                     key={catEmoji}
                     type="button"
                     onClick={() => setCategory(catEmoji)}
-                    className={`h-9 flex items-center justify-center text-base rounded-lg transition-all cursor-pointer ${
+                    className={`h-9 min-w-[40px] flex-1 flex items-center justify-center text-base rounded-lg transition-all cursor-pointer ${
                       isSelected ? 'bg-amber-400 scale-105 shadow-xs' : 'hover:bg-slate-700/60'
                     }`}
-                    title={CATEGORY_EMOJIS[catEmoji]}
+                    title={categoryLabelMap[catEmoji]}
                   >
                     {catEmoji}
                   </button>
@@ -1665,8 +1718,8 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
 
         {/* Right Column: Category Breakdown & Expense History List */}
         <div className="md:col-span-7 space-y-4">
-          {/* 類別 × 旅伴花費交叉統計透視表 ＋ 個人彈性預算上限 */}
-          {(sortedCategories.length > 0 && totalTWD > 0) || hasAnyBudgetCaps || onSaveBudgetCaps ? (
+          {/* 類別 × 旅伴花費交叉統計透視表 ＋ 個人彈性預算上限 ＋ 待記帳住宿 */}
+          {(sortedCategories.length > 0 && totalTWD > 0) || hasAnyBudgetCaps || unrecordedHotels.length > 0 || onOpenBudgetModal ? (
             <div className="bg-white border border-slate-200/80 rounded-2xl p-4 shadow-2xs space-y-3">
               <div className="flex items-center justify-between gap-2 pb-2 border-b border-slate-100">
                 <button
@@ -1675,7 +1728,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                   className="flex items-center space-x-1.5 text-xs font-extrabold text-slate-800 hover:text-amber-600 transition-colors cursor-pointer"
                 >
                   <PieChart className="w-4 h-4 text-amber-500" />
-                  <span>{totalTWD > 0 ? '類別 × 旅伴花費統計' : '個人預算上限'}</span>
+                  <span>{totalTWD > 0 ? '類別 × 旅伴花費統計' : '個人預算與預計花費'}</span>
                   {isMatrixOpen ? (
                     <ChevronUp className="w-3.5 h-3.5 text-slate-400" />
                   ) : (
@@ -1688,16 +1741,16 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                       自用 NT${Math.round(totalTWD).toLocaleString()}
                     </span>
                   )}
-                  {onSaveBudgetCaps && (
+                  {onOpenBudgetModal && (
                     <button
                       type="button"
-                      onClick={() => setIsBudgetModalOpen(true)}
+                      onClick={() => onOpenBudgetModal(activeCapMember)}
                       className={`inline-flex items-center space-x-1 px-2 py-1 rounded-lg text-[11px] font-bold border transition-all cursor-pointer active:scale-95 ${
                         activeCappedCategories.length > 0
                           ? 'bg-slate-900 text-amber-400 border-slate-900 hover:bg-slate-800'
                           : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100 hover:text-slate-900'
                       }`}
-                      title="設定個人彈性預算上限"
+                      title="設定個人彈性預算上限與自訂類別"
                     >
                       <Target className="w-3 h-3" />
                       <span>{activeCappedCategories.length > 0 ? '上限' : '設上限'}</span>
@@ -1708,13 +1761,33 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
 
               {isMatrixOpen && (
                 <div className="space-y-3">
-                  {/* 個人彈性預算進度列 */}
-                  {activeCappedCategories.length > 0 && (
-                    <div className="space-y-2 bg-slate-50/80 border border-slate-200/70 rounded-xl p-3">
-                      <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-                        <span>{activeCapMember} 個人額度</span>
-                        <span className="font-mono text-[10px] text-slate-400">個人自用淨額</span>
+                  {/* 整趟個人預計總花費 ＋ 個人彈性預算進度列 */}
+                  {(activeCappedCategories.length > 0 || unrecordedHotels.length > 0) && (
+                    <div className="space-y-2.5 bg-slate-50/80 border border-slate-200/70 rounded-xl p-3">
+                      {/* 整趟個人預計總花費摘要 */}
+                      <div className="flex items-baseline justify-between gap-2 pb-2 border-b border-slate-200/70">
+                        <div className="min-w-0">
+                          <span className="text-xs font-extrabold text-slate-800">
+                            {activeCapMember} 預計總花費
+                          </span>
+                          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 text-[10px] font-bold text-slate-400 font-mono mt-0.5">
+                            {Math.round(uncappedActualTwd) > 0 && (
+                              <span>已記剛需 ${Math.round(uncappedActualTwd).toLocaleString()}</span>
+                            )}
+                            {unrecordedHotelShareTwd > 0 && (
+                              <span className="text-amber-700">+ 待記住宿 ${unrecordedHotelShareTwd.toLocaleString()}</span>
+                            )}
+                            {Math.round(cappedProjectedTwd) > 0 && (
+                              <span>+ 彈性封頂 ${Math.round(cappedProjectedTwd).toLocaleString()}</span>
+                            )}
+                          </div>
+                        </div>
+                        <span className="text-base font-mono font-black text-slate-900 shrink-0">
+                          NT${projectedTotalTwd.toLocaleString()}
+                        </span>
                       </div>
+
+                      {activeCappedCategories.length > 0 && (
                       <div className="space-y-2">
                         {activeCappedCategories.map((cat) => {
                           const cap = activeMemberCaps[cat] || 0;
@@ -1748,7 +1821,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                               <div className="flex items-center justify-between text-xs">
                                 <span className="font-extrabold text-slate-800 flex items-center space-x-1">
                                   <span>{cat}</span>
-                                  <span>{CATEGORY_EMOJIS[cat] || '其他'}</span>
+                                  <span>{categoryLabelMap[cat] || '其他'}</span>
                                 </span>
                                 <div className="flex items-center space-x-2 font-mono">
                                   <span className="text-[11px] text-slate-400 font-bold">
@@ -1785,6 +1858,62 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                           );
                         })}
                       </div>
+                      )}
+
+                      {/* 已確認待記帳住宿（勾選直接轉正式記帳並自動替換） */}
+                      {unrecordedHotels.length > 0 && (
+                        <div className="space-y-1.5 pt-1">
+                          <div className="flex items-center justify-between text-[11px] font-bold text-amber-800">
+                            <span>🏨 已確認待記帳住宿（勾選轉記帳）</span>
+                            <span className="font-mono text-[10px] text-amber-700/80">
+                              均分預估 NT${unrecordedHotelShareTwd.toLocaleString()}
+                            </span>
+                          </div>
+                          {unrecordedHotels.map(({ acc, totalTwd, memberShareTwd }) => (
+                            <div
+                              key={acc.id}
+                              className="flex items-center justify-between gap-2 bg-white border border-amber-200/80 rounded-lg px-2.5 py-2"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => onRecordAccommodationExpense?.(acc)}
+                                className="flex items-center space-x-2 min-w-0 flex-1 text-left group cursor-pointer"
+                                title="點擊確認金額並轉為正式記帳（自動替換預估）"
+                              >
+                                <Square className="w-4 h-4 text-amber-500 group-hover:text-emerald-600 shrink-0 transition-colors" />
+                                <div className="min-w-0 flex-1">
+                                  <div className="text-xs font-extrabold text-slate-800 truncate group-hover:text-amber-700">
+                                    {acc.name}
+                                  </div>
+                                  <div className="text-[10px] font-mono text-slate-400 truncate">
+                                    {acc.checkInDate ? acc.checkInDate.slice(5) : ''} · 全額 ${totalTwd.toLocaleString()}
+                                    {members.length > 1 ? ` · 均分 $${memberShareTwd.toLocaleString()}` : ''}
+                                  </div>
+                                </div>
+                              </button>
+                              <div className="flex items-center space-x-1 shrink-0">
+                                <button
+                                  type="button"
+                                  onClick={() => onRecordAccommodationExpense?.(acc)}
+                                  className="px-2 py-1 rounded-md bg-amber-400 hover:bg-amber-300 text-slate-950 text-[10px] font-black cursor-pointer transition-all active:scale-95"
+                                >
+                                  記帳
+                                </button>
+                                {onSkipAccommodationAutoExpense && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSkipAccommodationAutoExpense(acc.id)}
+                                    className="p-1 text-slate-300 hover:text-slate-600 rounded transition-colors cursor-pointer"
+                                    title="已手動記過帳，略過此預估"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1854,7 +1983,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                                 title={isCatSelected ? '點擊取消類別篩選' : '點擊篩選此類別明細'}
                               >
                                 <span className="text-sm">{cat}</span>
-                                <span className="font-bold">{CATEGORY_EMOJIS[cat] || '其他'}</span>
+                                <span className="font-bold">{categoryLabelMap[cat] || '其他'}</span>
                                 {isCatSelected && (
                                   <span className="text-[9px] bg-amber-400 text-slate-950 font-black px-1 py-0.2 rounded ml-1">
                                     篩選中
@@ -1892,7 +2021,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                                     title={
                                       isCellSelected
                                         ? '點擊取消篩選'
-                                        : `點擊鎖定篩選【${m}】在【${CATEGORY_EMOJIS[cat] || cat}】的花費`
+                                        : `點擊鎖定篩選【${m}】在【${categoryLabelMap[cat] || cat}】的花費`
                                     }
                                   >
                                     ${mShare.toLocaleString()}
@@ -2006,7 +2135,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                 {selectedCategoryFilter && (
                   <span className="bg-amber-400/25 text-amber-950 px-2 py-0.5 rounded-md border border-amber-400/40 flex items-center space-x-1">
                     <span>{selectedCategoryFilter}</span>
-                    <span>{CATEGORY_EMOJIS[selectedCategoryFilter] || '其他'}</span>
+                    <span>{categoryLabelMap[selectedCategoryFilter] || '其他'}</span>
                     <button
                       type="button"
                       onClick={(e) => {
@@ -2275,18 +2404,6 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
         onClose={() => setIsTaxRefundOpen(false)}
         onSave={onAddExpense}
       />
-
-      {onSaveBudgetCaps && (
-        <BudgetCapModal
-          isOpen={isBudgetModalOpen}
-          members={members}
-          defaultMember={activeCapMember}
-          budgetCaps={budgetCaps}
-          showBaseballCategory={hasBaseballExpenses}
-          onClose={() => setIsBudgetModalOpen(false)}
-          onSave={onSaveBudgetCaps}
-        />
-      )}
     </div>
   );
 };

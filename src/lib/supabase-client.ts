@@ -1,5 +1,5 @@
 import { supabase } from './supabase';
-import { AllTripData, ItineraryItem, TodoItem, PackingItem, ExpenseItem, ShoppingItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, ClimateGuide, PersonalBudgetCaps } from '@/types/trip';
+import { AllTripData, ItineraryItem, TodoItem, PackingItem, ExpenseItem, ShoppingItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, ClimateGuide, PersonalBudgetCaps, CustomExpenseCategory } from '@/types/trip';
 import { TripConfig, TRIPS } from '@/config/trips';
 
 
@@ -610,6 +610,40 @@ export async function getAllData(bypassCache = false, tripId = 'la-2026'): Promi
       budgetCaps = {};
     }
 
+    // 解析跨裝置同步的旅程自訂記帳/預算分類 (customExpenseCategories)
+    let customExpenseCategories: CustomExpenseCategory[] = [];
+    const customCatsMatch = rawTripNote.match(/<!--CUSTOM_EXP_CATS_START-->([\s\S]*?)<!--CUSTOM_EXP_CATS_END-->/);
+    if (customCatsMatch && customCatsMatch[1].trim()) {
+      const inner = customCatsMatch[1].trim();
+      try {
+        const decoded = decodeURIComponent(atob(inner));
+        customExpenseCategories = JSON.parse(decoded);
+      } catch {
+        try {
+          customExpenseCategories = JSON.parse(decodeURIComponent(inner));
+        } catch {
+          try {
+            customExpenseCategories = JSON.parse(inner);
+          } catch (err) {
+            console.warn('Failed to parse customExpenseCategories from trip_note:', err);
+          }
+        }
+      }
+      if (typeof window !== 'undefined' && Array.isArray(customExpenseCategories)) {
+        try {
+          localStorage.setItem(`customExpCats_${tripId}`, JSON.stringify(customExpenseCategories));
+        } catch {}
+      }
+    } else if (!settingsData) {
+      try {
+        const local = typeof window !== 'undefined' ? localStorage.getItem(`customExpCats_${tripId}`) : null;
+        if (local) customExpenseCategories = JSON.parse(local);
+      } catch (err) {
+        console.warn('Failed to parse customExpenseCategories from localStorage:', err);
+      }
+    }
+    if (!Array.isArray(customExpenseCategories)) customExpenseCategories = [];
+
     // 清理 tripNote 移除所有隱藏標籤
     tripNote = rawTripNote
       .replace(/<!--(CUSTOM|SVG)_ICON_START-->[\s\S]*?<!--(CUSTOM|SVG)_ICON_END-->/g, '')
@@ -620,6 +654,7 @@ export async function getAllData(bypassCache = false, tripId = 'la-2026'): Promi
       .replace(/<!--FLIGHTS_START-->[\s\S]*?<!--FLIGHTS_END-->/g, '')
       .replace(/<!--CLIMATE_GUIDE_START-->[\s\S]*?<!--CLIMATE_GUIDE_END-->/g, '')
       .replace(/<!--BUDGET_CAPS_START-->[\s\S]*?<!--BUDGET_CAPS_END-->/g, '')
+      .replace(/<!--CUSTOM_EXP_CATS_START-->[\s\S]*?<!--CUSTOM_EXP_CATS_END-->/g, '')
       .trim();
 
     const foreignCurrency = settingsData?.foreign_currency !== undefined && settingsData?.foreign_currency !== null ? settingsData.foreign_currency : '';
@@ -656,6 +691,7 @@ export async function getAllData(bypassCache = false, tripId = 'la-2026'): Promi
       startDate,
       budgetTwd,
       budgetCaps,
+      customExpenseCategories,
       foreignCurrency,
       companions,
       tripTitle,
@@ -716,6 +752,7 @@ export async function updateTripSettings(
     fxRate?: number;
     budgetTwd?: number;
     budgetCaps?: PersonalBudgetCaps;
+    customExpenseCategories?: CustomExpenseCategory[];
     tripNote?: string;
     foreignCurrency?: string;
     companions?: string;
@@ -760,6 +797,9 @@ export async function updateTripSettings(
     }
     if (settings.budgetCaps !== undefined) {
       localStorage.setItem(`budgetCaps_${tripId}`, JSON.stringify(settings.budgetCaps));
+    }
+    if (settings.customExpenseCategories !== undefined) {
+      localStorage.setItem(`customExpCats_${tripId}`, JSON.stringify(settings.customExpenseCategories));
     }
   }
 }

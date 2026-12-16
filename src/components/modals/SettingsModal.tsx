@@ -2,7 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { X, Settings2, Calendar, DollarSign, LogOut, Upload, Image as ImageIcon, Trash2, Archive, Plane } from 'lucide-react';
+import { X, Settings2, Calendar, DollarSign, LogOut, Upload, Image as ImageIcon, Trash2, Archive, Plane, Target } from 'lucide-react';
 import { updateTripSettings } from '@/lib/supabase-client';
 import { computeAutoTripStatus } from '@/lib/tripDate';
 import { resolveTimezone } from '@/lib/timezone';
@@ -27,6 +27,7 @@ interface SettingsModalProps {
   badgeText?: string;
   isTaiwanTrip?: boolean;
   onOpenFlights?: () => void;
+  onOpenBudgetCaps?: () => void;
 }
 
 
@@ -50,6 +51,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   badgeText,
   isTaiwanTrip,
   onOpenFlights,
+  onOpenBudgetCaps,
 }) => {
 
   const [title, setTitle] = useState('');
@@ -405,6 +407,31 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center space-x-1"
                 >
                   <span>管理航班</span>
+                </button>
+              </div>
+            )}
+
+            {/* 個人預算上限捷徑 */}
+            {onOpenBudgetCaps && (
+              <div className="flex items-center justify-between p-3 bg-slate-50 border border-slate-200 rounded-2xl">
+                <div className="flex items-center space-x-2.5">
+                  <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-600 flex items-center justify-center">
+                    <Target className="w-4 h-4" />
+                  </div>
+                  <div>
+                    <div className="text-xs font-bold text-slate-800">個人預算上限</div>
+                    <div className="text-[10px] text-slate-500">設定彈性支出封頂與自訂類別</div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenBudgetCaps();
+                  }}
+                  className="px-3.5 py-1.5 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold transition-all shadow-xs cursor-pointer flex items-center space-x-1"
+                >
+                  <span>設定上限</span>
                 </button>
               </div>
             )}

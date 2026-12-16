@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { ExpenseItem, ShoppingItem } from '@/types/trip';
+import { ExpenseItem, ShoppingItem, CustomExpenseCategory } from '@/types/trip';
 import {
   computeTwdAmount,
   formatFxRateLabel,
@@ -29,6 +29,7 @@ interface ExpenseModalProps {
   foreignCurrency?: string;
   fxRate?: number;
   shopping?: ShoppingItem[];
+  customCategories?: CustomExpenseCategory[];
   timezone?: string;
   onToggleShopping?: (rowIndex: number, currentStatus: boolean, id?: string) => Promise<void> | void;
   onClose: () => void;
@@ -43,6 +44,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   foreignCurrency = '',
   fxRate = 1,
   shopping = [],
+  customCategories = [],
   timezone,
   onToggleShopping,
   onClose,
@@ -120,7 +122,16 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [selectedProxyRows, setSelectedProxyRows] = useState<number[]>([]);
   const [date, setDate] = useState('');
   const [note, setNote] = useState('');
+  const [linkedAccId, setLinkedAccId] = useState<string | undefined>(undefined);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const mergedCategoryMap = useMemo(() => {
+    const map: Record<string, string> = { ...CATEGORY_EMOJIS };
+    customCategories.forEach((c) => {
+      if (c.emoji && c.label) map[c.emoji] = c.label;
+    });
+    return map;
+  }, [customCategories]);
 
   useEffect(() => {
     if (item) {
@@ -133,6 +144,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
       const meta = parseExpenseMeta(item.note);
       setNote(meta.cleanNote || '');
+      setLinkedAccId(meta.accId);
       setDate(item.date || meta.date || getTodayInTimezone(timezone));
       setCustomTwd(meta.customTwd ? String(meta.customTwd) : '');
       setTaxRefund(meta.taxRefund ? String(meta.taxRefund) : '');
@@ -197,6 +209,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       setHasProxy(false);
       setSelectedProxyRows([]);
       setNote('');
+      setLinkedAccId(undefined);
       setDate(getTodayInTimezone(timezone));
     }
   }, [item, isOpen, timezone]);
@@ -280,6 +293,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       realTwd: hasRealOverride ? realTwd : undefined,
       proxyShoppingRows: hasProxy && selectedProxyRows.length > 0 ? selectedProxyRows : undefined,
       date: date || undefined,
+      accId: linkedAccId,
     });
 
     setIsSubmitting(true);
@@ -503,18 +517,18 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
               </div>
             )}
 
-            <div className="bg-slate-800/80 p-1.5 rounded-xl grid grid-cols-7 gap-1">
-            {Object.keys(CATEGORY_EMOJIS).map((catEmoji) => {
+            <div className="bg-slate-800/80 p-1.5 rounded-xl flex flex-wrap gap-1">
+            {Object.keys(mergedCategoryMap).map((catEmoji) => {
               const isSelected = category === catEmoji;
               return (
                 <button
                   key={catEmoji}
                   type="button"
                   onClick={() => setCategory(catEmoji)}
-                  className={`h-9 flex items-center justify-center text-base rounded-lg transition-all cursor-pointer ${
+                  className={`h-9 min-w-[42px] flex-1 flex items-center justify-center text-base rounded-lg transition-all cursor-pointer ${
                     isSelected ? 'bg-amber-400 scale-105 shadow-xs' : 'hover:bg-slate-700/60'
                   }`}
-                  title={CATEGORY_EMOJIS[catEmoji]}
+                  title={mergedCategoryMap[catEmoji]}
                 >
                   {catEmoji}
                 </button>

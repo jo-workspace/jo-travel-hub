@@ -3,7 +3,7 @@
 import React, { useState, useEffect, useCallback, use, useMemo } from 'react';
 import { notFound, useRouter, useSearchParams } from 'next/navigation';
 import { TRIPS, TripConfig } from '@/config/trips';
-import { AllTripData, ItineraryItem, TodoItem, PackingItem, ShoppingItem, ExpenseItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, FlightType, ClimateGuide, PersonalBudgetCaps } from '@/types/trip';
+import { AllTripData, ItineraryItem, TodoItem, PackingItem, ShoppingItem, ExpenseItem, CouponItem, AccommodationItem, AccommodationStatus, FlightItem, FlightType, ClimateGuide, PersonalBudgetCaps, CustomExpenseCategory } from '@/types/trip';
 import { TabType, Sidebar } from '@/components/Sidebar';
 import { MobileNav } from '@/components/MobileNav';
 import { Header } from '@/components/Header';
@@ -12,7 +12,7 @@ import { ItineraryTab } from '@/components/tabs/ItineraryTab';
 import { AccommodationsTab } from '@/components/tabs/AccommodationsTab';
 import { TodoTab } from '@/components/tabs/TodoTab';
 import { PackingTab } from '@/components/tabs/PackingTab';
-import { ExpensesTab } from '@/components/tabs/ExpensesTab';
+import { ExpensesTab, parseExpenseMeta, buildExpenseNote } from '@/components/tabs/ExpensesTab';
 import { ShoppingTab, parseRecipientTags } from '@/components/tabs/ShoppingTab';
 
 import { ItineraryModal } from '@/components/modals/ItineraryModal';
@@ -23,6 +23,7 @@ import { PackingModal } from '@/components/modals/PackingModal';
 import { ImportPackingModal } from '@/components/modals/ImportPackingModal';
 import { ShoppingModal } from '@/components/modals/ShoppingModal';
 import { ExpenseModal } from '@/components/modals/ExpenseModal';
+import { BudgetCapModal } from '@/components/modals/BudgetCapModal';
 import { SettingsModal } from '@/components/modals/SettingsModal';
 import { LightboxModal } from '@/components/modals/LightboxModal';
 import { CouponModal } from '@/components/modals/CouponModal';
@@ -137,6 +138,7 @@ export default function TripPage({ params }: PageProps) {
     startDate: '',
     budgetTwd: 0,
     budgetCaps: {},
+    customExpenseCategories: [],
     foreignCurrency: '',
     tripTitle: '',
     tripDates: '',
@@ -226,6 +228,8 @@ export default function TripPage({ params }: PageProps) {
 
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
   const [activeExpenseItem, setActiveExpenseItem] = useState<ExpenseItem | null>(null);
+  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+  const [budgetModalDefaultMember, setBudgetModalDefaultMember] = useState<string>('Jo');
 
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -1070,19 +1074,67 @@ export default function TripPage({ params }: PageProps) {
     }
   };
 
-  const handleSaveBudgetCaps = async (nextCaps: PersonalBudgetCaps) => {
+  const handleSaveBudgetCaps = async (
+    nextCaps: PersonalBudgetCaps,
+    nextCustomCategories: CustomExpenseCategory[]
+  ) => {
     setTripData((prev) => ({
       ...prev,
       budgetCaps: nextCaps,
+      customExpenseCategories: nextCustomCategories,
     }));
     try {
-      await updateTripSettings(tripId, { budgetCaps: nextCaps });
+      await updateTripSettings(tripId, {
+        budgetCaps: nextCaps,
+        customExpenseCategories: nextCustomCategories,
+      });
       showToast('個人預算上限已更新 ✨');
       fetchData(false);
     } catch (err: any) {
       showToast(`儲存失敗: ${err.message}`);
       fetchData(false);
     }
+  };
+
+  // 已綁定記帳的住宿 ID 集合
+  const recordedAccommodationIds = useMemo(() => {
+    const ids = new Set<string>();
+    tripData.expenses.forEach((exp) => {
+      const meta = parseExpenseMeta(exp.note);
+      if (meta.accId) ids.add(meta.accId);
+    });
+    return ids;
+  }, [tripData.expenses]);
+
+  // 勾選／點擊已確認住宿 → 開啟預填記帳彈窗（儲存後自動替換預估）
+  const handleRecordAccommodationExpense = (acc: AccommodationItem) => {
+    const defaultPayer =
+      acc.booker && currentCompanions.includes(acc.booker.trim())
+        ? acc.booker.trim()
+        : currentCompanions[0] || 'Jo';
+    const prefilled: ExpenseItem = {
+      rowIndex: 0,
+      category: '🏨',
+      item: acc.name,
+      amount: acc.price || 0,
+      currency: (acc.currency || tripData.foreignCurrency || 'TWD').toUpperCase(),
+      paidBy: defaultPayer,
+      split: '均分',
+      date: acc.checkInDate || undefined,
+      note: buildExpenseNote('', {
+        accId: acc.id,
+        date: acc.checkInDate || undefined,
+      }),
+    };
+    setActiveExpenseItem(prefilled);
+    setExpenseModalOpen(true);
+  };
+
+  const handleSkipAccommodationAutoExpense = async (accId: string) => {
+    const target = (tripData.accommodations || []).find((a) => a.id === accId);
+    if (!target) return;
+    await handleSaveAccommodation({ ...target, skipAutoExpense: true });
+    showToast(`已略過「${target.name}」的待記帳預估`);
   };
 
   const handleSaveTripNote = async (newNote: string) => {
@@ -1213,6 +1265,8 @@ export default function TripPage({ params }: PageProps) {
                   onStatusChange={handleAccommodationStatusChange}
                   onBatchStatusChange={handleBatchAccommodationStatusChange}
                   onOpenModal={(item, defaultDate) => handleOpenAccommodationModal(item, defaultDate)}
+                  recordedAccommodationIds={recordedAccommodationIds}
+                  onRecordExpense={handleRecordAccommodationExpense}
                   showToast={showToast}
                 />
               )}
@@ -1264,12 +1318,19 @@ export default function TripPage({ params }: PageProps) {
                 <ExpensesTab
                   data={tripData.expenses}
                   shopping={tripData.shopping}
+                  accommodations={tripData.accommodations || []}
                   fxRate={tripData.fxRate}
                   foreignCurrency={tripData.foreignCurrency || ''}
                   companions={tripData.companions}
                   timezone={tripData.timezone}
                   budgetCaps={tripData.budgetCaps || {}}
-                  onSaveBudgetCaps={handleSaveBudgetCaps}
+                  customCategories={tripData.customExpenseCategories || []}
+                  onOpenBudgetModal={(member) => {
+                    setBudgetModalDefaultMember(member || 'Jo');
+                    setBudgetModalOpen(true);
+                  }}
+                  onRecordAccommodationExpense={handleRecordAccommodationExpense}
+                  onSkipAccommodationAutoExpense={handleSkipAccommodationAutoExpense}
                   onAddExpense={handleAddExpense}
                   onDeleteExpense={handleDeleteExpense}
                   onOpenModal={(item) => {
@@ -1403,11 +1464,23 @@ export default function TripPage({ params }: PageProps) {
         foreignCurrency={tripData.foreignCurrency || ''}
         fxRate={tripData.fxRate}
         shopping={tripData.shopping}
+        customCategories={tripData.customExpenseCategories || []}
         timezone={tripData.timezone}
         onToggleShopping={handleToggleShopping}
         onClose={() => setExpenseModalOpen(false)}
         onSave={handleAddExpense}
         onDelete={handleDeleteExpense}
+      />
+
+      <BudgetCapModal
+        isOpen={budgetModalOpen}
+        members={currentCompanions}
+        defaultMember={budgetModalDefaultMember}
+        budgetCaps={tripData.budgetCaps || {}}
+        customCategories={tripData.customExpenseCategories || []}
+        showBaseballCategory={tripData.expenses.some((e) => e.category === '⚾')}
+        onClose={() => setBudgetModalOpen(false)}
+        onSave={handleSaveBudgetCaps}
       />
 
       <SettingsModal
@@ -1432,6 +1505,10 @@ export default function TripPage({ params }: PageProps) {
         badgeText={tripData.badgeText || tripConfig.badgeText || '進行中'}
         isTaiwanTrip={tripData.isTaiwanTrip}
         onOpenFlights={() => handleOpenFlightModal(null, 'outbound')}
+        onOpenBudgetCaps={() => {
+          setBudgetModalDefaultMember('Jo');
+          setBudgetModalOpen(true);
+        }}
       />
 
 

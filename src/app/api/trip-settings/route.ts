@@ -42,6 +42,7 @@ export async function POST(req: NextRequest) {
       coupons,
       climateGuide,
       budgetCaps,
+      customExpenseCategories,
     } = body;
 
     const iconToSave = customIcon !== undefined ? customIcon : svgIcon;
@@ -85,6 +86,7 @@ export async function POST(req: NextRequest) {
       .replace(/<!--FLIGHTS_START-->[\s\S]*?<!--FLIGHTS_END-->/g, '')
       .replace(/<!--CLIMATE_GUIDE_START-->[\s\S]*?<!--CLIMATE_GUIDE_END-->/g, '')
       .replace(/<!--BUDGET_CAPS_START-->[\s\S]*?<!--BUDGET_CAPS_END-->/g, '')
+      .replace(/<!--CUSTOM_EXP_CATS_START-->[\s\S]*?<!--CUSTOM_EXP_CATS_END-->/g, '')
       .trim();
 
     let finalTripNote = baseNote;
@@ -136,6 +138,7 @@ export async function POST(req: NextRequest) {
       COUPONS: coupons,
       CLIMATE_GUIDE: climateGuide,
       BUDGET_CAPS: budgetCaps,
+      CUSTOM_EXP_CATS: customExpenseCategories,
     };
 
     for (const [tag, val] of Object.entries(metaPayloads)) {
