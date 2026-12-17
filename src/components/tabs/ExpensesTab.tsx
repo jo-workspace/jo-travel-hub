@@ -291,16 +291,20 @@ export function computeSplitShares(
   });
 }
 
-/** 格式化各成員原幣分擔字串（精簡無冗詞） */
+const ZERO_DECIMAL_CURRENCIES = ['TWD', 'JPY', 'KRW', 'VND', 'IDR'];
+
+/** 格式化各成員原幣分擔字串（精簡無冗詞；無小數幣別如 JPY/TWD 自動四捨五入取整） */
 export function formatSharesOriginal(
   shares: { name: string; foreign: number; twd: number }[],
   currency: string
 ): string {
   const curr = (currency || 'TWD').toUpperCase();
+  const isZeroDecimal = ZERO_DECIMAL_CURRENCIES.includes(curr);
+  const fmt = (val: number) => (isZeroDecimal ? Math.round(val) : val).toLocaleString();
   if (curr === 'TWD') {
-    return shares.map((s) => `${s.name} NT$${Math.round(s.foreign).toLocaleString()}`).join(' · ');
+    return shares.map((s) => `${s.name} NT$${fmt(s.foreign)}`).join(' · ');
   }
-  return `${shares.map((s) => `${s.name} ${s.foreign.toLocaleString()}`).join(' · ')} ${curr}`;
+  return `${shares.map((s) => `${s.name} ${fmt(s.foreign)}`).join(' · ')} ${curr}`;
 }
 
 /** 獲取記帳項目的標準排序日期 (YYYY-MM-DD) */
@@ -2462,7 +2466,9 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                           const mWeight = weights[selectedMemberFilter] || 0;
                           const mRatio = totalW > 0 ? (mWeight / totalW) : 0;
                           const mShareTwd = Math.round(realTripTwd * mRatio);
-                          const mShareForeign = Math.round(realForeignAmt * mRatio * 100) / 100;
+                          const mShareForeign = ZERO_DECIMAL_CURRENCIES.includes(expCurr)
+                            ? Math.round(realForeignAmt * mRatio)
+                            : Math.round(realForeignAmt * mRatio * 100) / 100;
                           const isSole = mWeight > 0 && mWeight === totalW;
 
                           if (expCurr === 'TWD') {
