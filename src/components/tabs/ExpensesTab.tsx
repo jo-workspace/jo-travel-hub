@@ -44,6 +44,7 @@ export interface ExpenseMeta {
   proxyTwd?: number;       // 代購總額 (台幣)
   taxRefund?: number;      // 退稅實拿金額 (原幣別)
   taxRefundTwd?: number;   // 退稅折算台幣 (台幣)
+  taxRefundSplit?: Record<string, number>; // 手動微調後之各成員退稅後應負擔金額 (原幣別)
   realAmount?: number;     // 自用淨額 (原幣別，已扣除代購與退稅)
   realTwd?: number;        // 自用淨額 (台幣，已扣除代購與退稅)
   proxyShoppingRows?: number[]; // 關聯之購物清單 rowIndex
@@ -64,6 +65,7 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
   let proxyTwd: number | undefined;
   let taxRefund: number | undefined;
   let taxRefundTwd: number | undefined;
+  let taxRefundSplit: Record<string, number> | undefined;
   let realAmount: number | undefined;
   let realTwd: number | undefined;
   let proxyShoppingRows: number[] | undefined;
@@ -84,6 +86,18 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
         else if (key === 'PROXY_TWD') proxyTwd = parseFloat(val);
         else if (key === 'TAX_REFUND') taxRefund = parseFloat(val);
         else if (key === 'TAX_REFUND_TWD') taxRefundTwd = parseFloat(val);
+        else if (key === 'TAX_SPLIT') {
+          const map: Record<string, number> = {};
+          val.split(/[|;]/).forEach((entry) => {
+            const [n, a] = entry.split(/[:：]/);
+            const cleanName = (n || '').trim();
+            const num = parseFloat(a);
+            if (cleanName && Number.isFinite(num) && num >= 0) {
+              map[cleanName] = num;
+            }
+          });
+          if (Object.keys(map).length > 0) taxRefundSplit = map;
+        }
         else if (key === 'REAL_AMT') realAmount = parseFloat(val);
         else if (key === 'REAL_TWD') realTwd = parseFloat(val);
         else if (key === 'DATE') date = val;
@@ -110,6 +124,7 @@ export function parseExpenseMeta(rawNote?: string): ExpenseMeta {
     proxyTwd: proxyTwd && !isNaN(proxyTwd) ? proxyTwd : undefined,
     taxRefund: taxRefund && !isNaN(taxRefund) ? taxRefund : undefined,
     taxRefundTwd: taxRefundTwd && !isNaN(taxRefundTwd) ? taxRefundTwd : undefined,
+    taxRefundSplit,
     realAmount: realAmount !== undefined && !isNaN(realAmount) ? realAmount : undefined,
     realTwd: realTwd !== undefined && !isNaN(realTwd) ? realTwd : undefined,
     proxyShoppingRows,
@@ -129,6 +144,7 @@ export function buildExpenseNote(
     proxyTwd?: number;
     taxRefund?: number;
     taxRefundTwd?: number;
+    taxRefundSplit?: Record<string, number>;
     realAmount?: number;
     realTwd?: number;
     proxyShoppingRows?: number[];
@@ -143,6 +159,14 @@ export function buildExpenseNote(
   if (meta.proxyTwd !== undefined && meta.proxyTwd > 0) metaParts.push(`PROXY_TWD=${meta.proxyTwd}`);
   if (meta.taxRefund !== undefined && meta.taxRefund > 0) metaParts.push(`TAX_REFUND=${meta.taxRefund}`);
   if (meta.taxRefundTwd !== undefined && meta.taxRefundTwd > 0) metaParts.push(`TAX_REFUND_TWD=${meta.taxRefundTwd}`);
+  if (meta.taxRefund !== undefined && meta.taxRefund > 0 && meta.taxRefundSplit) {
+    const entries = Object.entries(meta.taxRefundSplit)
+      .filter(([name, amt]) => name.trim() && Number.isFinite(amt) && amt >= 0)
+      .map(([name, amt]) => `${name.trim()}:${Math.round(amt * 100) / 100}`);
+    if (entries.length > 0) {
+      metaParts.push(`TAX_SPLIT=${entries.join('|')}`);
+    }
+  }
   if (meta.realAmount !== undefined && meta.realAmount >= 0) metaParts.push(`REAL_AMT=${meta.realAmount}`);
   if (meta.realTwd !== undefined && meta.realTwd >= 0) metaParts.push(`REAL_TWD=${meta.realTwd}`);
   if (meta.date) metaParts.push(`DATE=${meta.date}`);
@@ -272,13 +296,46 @@ export function formatSplitLabel(splitStr: string, members: string[], currency?:
   return activeMembers.map((m) => `${m} ${weights[m]}份`).join(' · ');
 }
 
-/** 計算各分擔成員之原幣與台幣份額（僅回傳權重 > 0 之成員） */
+/** 取得有效分擔權重：若已有退稅且手動微調各人退稅後金額，優先採用之；否則依原始 split 計算 */
+export function getEffectiveSplitWeights(
+  splitStr: string | undefined,
+  meta: Pick<ExpenseMeta, 'taxRefund' | 'taxRefundSplit'>,
+  members: string[]
+): Record<string, number> {
+  if (meta.taxRefund && meta.taxRefund > 0 && meta.taxRefundSplit) {
+    const entries = Object.entries(meta.taxRefundSplit);
+    const total = entries.reduce((sum, [, v]) => sum + (v > 0 ? v : 0), 0);
+    if (total > 0) {
+      const weights: Record<string, number> = {};
+      members.forEach((m) => { weights[m] = 0; });
+      entries.forEach(([name, v]) => {
+        weights[name] = v > 0 ? v : 0;
+      });
+      return weights;
+    }
+  }
+  return parseSplitWeights((splitStr || '').trim() || '均分', members);
+}
+
+/** 計算各分擔成員之原幣與台幣份額（僅回傳權重 > 0 之成員；若有手動微調退稅後金額則直接採用） */
 export function computeSplitShares(
   splitStr: string,
   members: string[],
   netForeignAmount: number,
-  netTwdAmount: number
+  netTwdAmount: number,
+  customTaxSplit?: Record<string, number>
 ): { name: string; foreign: number; twd: number }[] {
+  if (customTaxSplit) {
+    const activeEntries = Object.entries(customTaxSplit).filter(([, v]) => Number.isFinite(v) && v > 0);
+    const customTotal = activeEntries.reduce((sum, [, v]) => sum + v, 0);
+    if (customTotal > 0) {
+      return activeEntries.map(([name, val]) => ({
+        name,
+        foreign: Math.round(val * 100) / 100,
+        twd: Math.round(netTwdAmount * (val / customTotal)),
+      }));
+    }
+  }
   const weights = parseSplitWeights(splitStr, members);
   const activeMembers = Object.keys(weights).filter((m) => weights[m] > 0);
   const totalWeight = activeMembers.reduce((sum, m) => sum + weights[m], 0);
@@ -351,8 +408,7 @@ export function getExpenseSortAmount(
   const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBillTwd;
 
   if (selectedMemberFilter) {
-    const splitTarget = exp.split ? exp.split.trim() : '均分';
-    const weights = parseSplitWeights(splitTarget, members);
+    const weights = getEffectiveSplitWeights(exp.split, meta, members);
     const totalWeight = Object.values(weights).reduce((a, b) => a + b, 0);
     const memberWeight = weights[selectedMemberFilter] || 0;
     if (totalWeight > 0 && memberWeight > 0) {
@@ -574,8 +630,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
     }
 
     // 累計應分攤金額（各旅伴只分攤自用真實旅費 realTripTwd）
-    const splitTarget = exp.split ? exp.split.trim() : '均分';
-    const weights = parseSplitWeights(splitTarget, members);
+    const weights = getEffectiveSplitWeights(exp.split, meta, members);
     const totalWeight = Object.values(weights).reduce((a, b) => a + b, 0);
 
     // 累計類別 × 旅伴真實自用花費
@@ -736,8 +791,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
         const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBillTwd;
         if (realTripTwd <= 0) return false;
 
-        const splitTarget = exp.split ? exp.split.trim() : '均分';
-        const weights = parseSplitWeights(splitTarget, members);
+        const weights = getEffectiveSplitWeights(exp.split, meta, members);
         const totalWeight = Object.values(weights).reduce((a, b) => a + b, 0);
         const memberWeight = weights[selectedMemberFilter] || 0;
         if (memberWeight <= 0 || totalWeight <= 0) return false;
@@ -775,8 +829,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
       if (selectedMemberFilter) {
         const rawBill = m.customTwd || computeTwdAmount(a, c, fxRate, activeForeignCode);
         const realTripTwd = m.realTwd !== undefined ? m.realTwd : rawBill;
-        const splitTarget = exp.split ? exp.split.trim() : '均分';
-        const weights = parseSplitWeights(splitTarget, members);
+        const weights = getEffectiveSplitWeights(exp.split, m, members);
         const totalW = Object.values(weights).reduce((s, v) => s + v, 0);
         const mW = weights[selectedMemberFilter] || 0;
         return acc + (totalW > 0 ? realTripTwd * (mW / totalW) : 0);
@@ -2441,7 +2494,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                           ? meta.realAmount
                           : Math.max(0, Math.round((amt - (meta.proxyAmount || 0) - (meta.taxRefund || 0)) * 100) / 100);
                         const refundShares = hasTaxRefund
-                          ? computeSplitShares(exp.split || '均分', members, netForeign, realTripTwd)
+                          ? computeSplitShares(exp.split || '均分', members, netForeign, realTripTwd, meta.taxRefundSplit)
                           : [];
                         const showPostRefundShares = hasTaxRefund && refundShares.length > 1;
                         const twdTooltip = showPostRefundShares
@@ -2502,13 +2555,15 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                           const rawBill = meta.customTwd || computeTwdAmount(amt, expCurr, fxRate, activeForeignCode);
                           const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBill;
                           const realForeignAmt = meta.realAmount !== undefined ? meta.realAmount : amt;
-                          const splitTarget = exp.split ? exp.split.trim() : '均分';
-                          const weights = parseSplitWeights(splitTarget, members);
+                          const weights = getEffectiveSplitWeights(exp.split, meta, members);
                           const totalW = Object.values(weights).reduce((a, b) => a + b, 0);
                           const mWeight = weights[selectedMemberFilter] || 0;
                           const mRatio = totalW > 0 ? (mWeight / totalW) : 0;
                           const mShareTwd = Math.round(realTripTwd * mRatio);
-                          const mShareForeign = ZERO_DECIMAL_CURRENCIES.includes(expCurr)
+                          const customForeignVal = meta.taxRefund && meta.taxRefund > 0 ? meta.taxRefundSplit?.[selectedMemberFilter] : undefined;
+                          const mShareForeign = customForeignVal !== undefined
+                            ? (ZERO_DECIMAL_CURRENCIES.includes(expCurr) ? Math.round(customForeignVal) : Math.round(customForeignVal * 100) / 100)
+                            : ZERO_DECIMAL_CURRENCIES.includes(expCurr)
                             ? Math.round(realForeignAmt * mRatio)
                             : Math.round(realForeignAmt * mRatio * 100) / 100;
                           const isSole = mWeight > 0 && mWeight === totalW;

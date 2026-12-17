@@ -9,10 +9,11 @@ import {
   buildExpenseNote,
   computeSplitShares,
   formatSharesOriginal,
+  formatCurrencyAmount,
 } from '@/components/tabs/ExpensesTab';
 import { parseRecipientTags, inferOwnerFromName } from '@/components/tabs/ShoppingTab';
 import { getTodayInTimezone } from '@/lib/tripDate';
-import { X, Trash2, DollarSign } from 'lucide-react';
+import { X, Trash2, DollarSign, Pencil, RotateCcw } from 'lucide-react';
 
 export const CATEGORY_EMOJIS: Record<string, string> = {
   '🍔': '美食',
@@ -120,6 +121,9 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const [memberAmounts, setMemberAmounts] = useState<Record<string, string>>({});
   const [customTwd, setCustomTwd] = useState('');
   const [taxRefund, setTaxRefund] = useState('');
+  const [isEditingTaxSplit, setIsEditingTaxSplit] = useState(false);
+  const [hasCustomTaxSplit, setHasCustomTaxSplit] = useState(false);
+  const [customTaxSplitInputs, setCustomTaxSplitInputs] = useState<Record<string, string>>({});
   const [hasProxy, setHasProxy] = useState(false);
   const [selectedProxyRows, setSelectedProxyRows] = useState<number[]>([]);
   const [date, setDate] = useState('');
@@ -150,6 +154,18 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       setDate(item.date || meta.date || getTodayInTimezone(timezone));
       setCustomTwd(meta.customTwd ? String(meta.customTwd) : '');
       setTaxRefund(meta.taxRefund ? String(meta.taxRefund) : '');
+      setIsEditingTaxSplit(false);
+      if (meta.taxRefundSplit && Object.keys(meta.taxRefundSplit).length > 0) {
+        const inputs: Record<string, string> = {};
+        Object.entries(meta.taxRefundSplit).forEach(([n, v]) => {
+          inputs[n] = String(v);
+        });
+        setCustomTaxSplitInputs(inputs);
+        setHasCustomTaxSplit(true);
+      } else {
+        setCustomTaxSplitInputs({});
+        setHasCustomTaxSplit(false);
+      }
 
       if (meta.proxyShoppingRows && meta.proxyShoppingRows.length > 0) {
         setHasProxy(true);
@@ -208,6 +224,9 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       setMemberAmounts({});
       setCustomTwd('');
       setTaxRefund('');
+      setIsEditingTaxSplit(false);
+      setHasCustomTaxSplit(false);
+      setCustomTaxSplitInputs({});
       setHasProxy(false);
       setSelectedProxyRows([]);
       setNote('');
@@ -251,6 +270,9 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const realTwd = Math.max(0, rawTotalTwd - proxyTwdTotal - selfTaxRefundTwd);
   const liveTwdEst = Math.round(computeTwdAmount(parsedAmount, currency, fxRate, activeForeignCode));
 
+  const isZeroDecimalCurr = ['TWD', 'JPY', 'KRW', 'VND', 'IDR'].includes(currency.toUpperCase());
+  const roundAmt = (v: number) => (isZeroDecimalCurr ? Math.round(v) : Math.round(v * 100) / 100);
+
   const liveSplitStr =
     splitMode === 'single'
       ? selectedSingleMember
@@ -259,8 +281,55 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       : splitMode === 'exact'
       ? members.map((m) => `${m}:${parseFloat(memberAmounts[m]) || 0}`).join(',')
       : '均分';
-  const taxRefundSplitShares =
+
+  const proportionalTaxShares =
     taxRefundNum > 0 ? computeSplitShares(liveSplitStr, members, realAmount, realTwd) : [];
+  const activeTaxSplitMembers = proportionalTaxShares.map((s) => s.name);
+  const customTaxSplitMap: Record<string, number> | undefined =
+    hasCustomTaxSplit && activeTaxSplitMembers.length > 1
+      ? activeTaxSplitMembers.reduce<Record<string, number>>((acc, name) => {
+          acc[name] = Math.max(0, parseFloat(customTaxSplitInputs[name]) || 0);
+          return acc;
+        }, {})
+      : undefined;
+  const taxRefundSplitShares =
+    taxRefundNum > 0 ? computeSplitShares(liveSplitStr, members, realAmount, realTwd, customTaxSplitMap) : [];
+  const customTaxSplitSum = activeTaxSplitMembers.reduce(
+    (sum, name) => sum + Math.max(0, parseFloat(customTaxSplitInputs[name]) || 0),
+    0
+  );
+  const customTaxSplitDiff = roundAmt(realAmount - customTaxSplitSum);
+
+  const handleToggleEditTaxSplit = () => {
+    if (!isEditingTaxSplit && (!hasCustomTaxSplit || Object.keys(customTaxSplitInputs).length === 0)) {
+      const seeded: Record<string, string> = {};
+      let running = 0;
+      proportionalTaxShares.forEach((s, idx) => {
+        if (idx === proportionalTaxShares.length - 1) {
+          seeded[s.name] = String(Math.max(0, roundAmt(realAmount - running)));
+        } else {
+          const val = roundAmt(s.foreign);
+          running += val;
+          seeded[s.name] = String(val);
+        }
+      });
+      setCustomTaxSplitInputs(seeded);
+    }
+    setIsEditingTaxSplit((prev) => !prev);
+  };
+
+  const handleTaxSplitInputChange = (memberName: string, rawVal: string) => {
+    setHasCustomTaxSplit(true);
+    const nextInputs: Record<string, string> = { ...customTaxSplitInputs, [memberName]: rawVal };
+    if (activeTaxSplitMembers.length === 2) {
+      const otherMember = activeTaxSplitMembers.find((m) => m !== memberName);
+      const parsed = parseFloat(rawVal);
+      if (otherMember && Number.isFinite(parsed) && parsed >= 0 && parsed <= realAmount) {
+        nextInputs[otherMember] = String(Math.max(0, roundAmt(realAmount - parsed)));
+      }
+    }
+    setCustomTaxSplitInputs(nextInputs);
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -284,10 +353,12 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
     } else if (splitMode === 'weighted') {
       finalSplit = members.map((m) => `${m}:${memberWeights[m] ?? 1}`).join(',');
     } else if (splitMode === 'exact') {
-      const targetTotal = (hasProxy || taxRefundNum > 0) ? realAmount : parsedAmount;
+      const preRefundTarget = hasProxy ? Math.max(0, Math.round((parsedAmount - proxyForeignTotal) * 100) / 100) : parsedAmount;
       const totalAllocated = members.reduce((sum, m) => sum + (parseFloat(memberAmounts[m]) || 0), 0);
-      if (Math.abs(targetTotal - totalAllocated) > 0.01) {
-        if (!confirm(`各人指定自用分擔總和 ($${totalAllocated}) 與自用總額 ($${targetTotal}) 不符，確定仍要送出嗎？`)) {
+      const matchesPreRefund = Math.abs(preRefundTarget - totalAllocated) <= 0.01;
+      const matchesReal = Math.abs(realAmount - totalAllocated) <= 0.01;
+      if (!matchesPreRefund && !matchesReal) {
+        if (!confirm(`各人指定自用分擔總和 ($${totalAllocated}) 與自用總額 ($${preRefundTarget}) 不符，確定仍要送出嗎？`)) {
           return;
         }
       }
@@ -302,6 +373,7 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
       proxyTwd: hasProxy && proxyTwdTotal > 0 ? proxyTwdTotal : undefined,
       taxRefund: taxRefundNum > 0 ? taxRefundNum : undefined,
       taxRefundTwd: taxRefundTwdTotal > 0 ? taxRefundTwdTotal : undefined,
+      taxRefundSplit: taxRefundNum > 0 ? customTaxSplitMap : undefined,
       realAmount: hasRealOverride ? realAmount : undefined,
       realTwd: hasRealOverride ? realTwd : undefined,
       proxyShoppingRows: hasProxy && selectedProxyRows.length > 0 ? selectedProxyRows : undefined,
@@ -478,15 +550,91 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
                   淨額 NT${realTwd.toLocaleString()}
                 </span>
               </div>
-              {taxRefundSplitShares.length > 1 && (
-                <div
-                  className="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-emerald-500/20"
-                  title={taxRefundSplitShares.map((s) => `${s.name} NT$${s.twd.toLocaleString()}`).join(' · ')}
-                >
-                  <span className="text-emerald-300/80 font-bold shrink-0">退稅後</span>
-                  <span className="text-emerald-300 font-black truncate">
-                    {formatSharesOriginal(taxRefundSplitShares, currency)}
-                  </span>
+              {activeTaxSplitMembers.length > 1 && (
+                <div className="pt-1 border-t border-emerald-500/20 space-y-1.5">
+                  <div
+                    className="flex items-center justify-between gap-2 text-[10px]"
+                    title={taxRefundSplitShares.map((s) => `${s.name} NT$${s.twd.toLocaleString()}`).join(' · ')}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <span className="text-emerald-300/80 font-bold shrink-0">
+                        {hasCustomTaxSplit ? '退稅後 · 自訂' : '退稅後'}
+                      </span>
+                      {!isEditingTaxSplit && (
+                        <span className="text-emerald-300 font-black truncate">
+                          {formatSharesOriginal(taxRefundSplitShares, currency)}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {hasCustomTaxSplit && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHasCustomTaxSplit(false);
+                            setCustomTaxSplitInputs({});
+                            setIsEditingTaxSplit(false);
+                          }}
+                          className="p-0.5 text-slate-400 hover:text-white rounded hover:bg-slate-700/60 transition-colors cursor-pointer"
+                          title="回復按比例分攤"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleToggleEditTaxSplit}
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold transition-colors cursor-pointer ${
+                          isEditingTaxSplit
+                            ? 'bg-emerald-400 text-slate-950'
+                            : 'bg-slate-800/80 text-emerald-300 hover:bg-slate-700'
+                        }`}
+                      >
+                        <Pencil className="w-2.5 h-2.5" />
+                        <span>{isEditingTaxSplit ? '完成' : '微調'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {isEditingTaxSplit && (
+                    <div className="space-y-1">
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {activeTaxSplitMembers.map((m) => (
+                          <div
+                            key={`modal-tax-split-${m}`}
+                            className="flex items-center justify-between gap-1.5 bg-slate-900/90 border border-slate-700/80 focus-within:border-emerald-400 rounded-lg px-2 py-1"
+                          >
+                            <span className="text-[11px] font-bold text-slate-300 truncate">{m}</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step={isZeroDecimalCurr ? '1' : 'any'}
+                              value={customTaxSplitInputs[m] ?? ''}
+                              onChange={(e) => handleTaxSplitInputChange(m, e.target.value)}
+                              className="w-20 bg-transparent text-right text-xs font-mono font-black text-emerald-300 outline-none min-w-0"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <div className="text-[10px] font-mono">
+                        <span
+                          className={
+                            Math.abs(customTaxSplitDiff) < 0.01
+                              ? 'text-emerald-400 font-bold'
+                              : customTaxSplitDiff > 0
+                              ? 'text-amber-300 font-bold'
+                              : 'text-rose-400 font-bold'
+                          }
+                        >
+                          {Math.abs(customTaxSplitDiff) < 0.01
+                            ? '✓ 與淨額吻合'
+                            : customTaxSplitDiff > 0
+                            ? `差 ${formatCurrencyAmount(customTaxSplitDiff, currency)}`
+                            : `多 ${formatCurrencyAmount(Math.abs(customTaxSplitDiff), currency)}`}
+                        </span>
+                      </div>
+                    </div>
+                  )}
                 </div>
               )}
             </div>

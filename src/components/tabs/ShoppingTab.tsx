@@ -2,7 +2,7 @@
 
 import React, { useState } from 'react';
 import { ShoppingItem, CouponItem, ExpenseItem, PersonalBudgetCaps } from '@/types/trip';
-import { computeTwdAmount, parseExpenseMeta, parseSplitWeights } from '@/components/tabs/ExpensesTab';
+import { computeTwdAmount, parseExpenseMeta, getEffectiveSplitWeights } from '@/components/tabs/ExpensesTab';
 import { Plus, Edit3, Link as LinkIcon, Ticket, Maximize2, ChevronDown, ChevronUp, Sparkles, Target } from 'lucide-react';
 
 interface ShoppingTabProps {
@@ -247,7 +247,7 @@ export const ShoppingTab: React.FC<ShoppingTabProps> = ({
       const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBillTwd;
       if (realTripTwd <= 0) return;
 
-      const weights = parseSplitWeights(exp.split ? exp.split.trim() : '均分', members);
+      const weights = getEffectiveSplitWeights(exp.split, meta, members);
       const totalW = Object.values(weights).reduce((a, b) => a + b, 0);
       const mW = weights[candidateMember] || 0;
       if (totalW > 0 && mW > 0) {
