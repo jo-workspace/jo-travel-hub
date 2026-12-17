@@ -7,6 +7,8 @@ import {
   formatFxRateLabel,
   parseExpenseMeta,
   buildExpenseNote,
+  computeSplitShares,
+  formatSharesOriginal,
 } from '@/components/tabs/ExpensesTab';
 import { parseRecipientTags, inferOwnerFromName } from '@/components/tabs/ShoppingTab';
 import { getTodayInTimezone } from '@/lib/tripDate';
@@ -249,6 +251,17 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
   const realTwd = Math.max(0, rawTotalTwd - proxyTwdTotal - selfTaxRefundTwd);
   const liveTwdEst = Math.round(computeTwdAmount(parsedAmount, currency, fxRate, activeForeignCode));
 
+  const liveSplitStr =
+    splitMode === 'single'
+      ? selectedSingleMember
+      : splitMode === 'weighted'
+      ? members.map((m) => `${m}:${memberWeights[m] ?? 1}`).join(',')
+      : splitMode === 'exact'
+      ? members.map((m) => `${m}:${parseFloat(memberAmounts[m]) || 0}`).join(',')
+      : '均分';
+  const taxRefundSplitShares =
+    taxRefundNum > 0 ? computeSplitShares(liveSplitStr, members, realAmount, realTwd) : [];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim()) return;
@@ -455,14 +468,27 @@ export const ExpenseModal: React.FC<ExpenseModalProps> = ({
 
           {/* 已回填退稅之唯讀提示（退稅金額由外部退稅按鈕管理） */}
           {taxRefundNum > 0 && (
-            <div className="flex items-center justify-between bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-1.5 text-[11px] font-mono">
-              <span className="font-bold text-emerald-300 truncate">
-                🏷️ 已套用退稅 -{taxRefundNum.toLocaleString()} {currency}
-                {currency !== 'TWD' ? ` (-NT$${taxRefundTwdTotal.toLocaleString()})` : ''}
-              </span>
-              <span className="font-black text-emerald-400 whitespace-nowrap ml-2">
-                淨額 NT${realTwd.toLocaleString()}
-              </span>
+            <div className="bg-emerald-500/10 border border-emerald-500/30 rounded-xl px-3 py-1.5 text-[11px] font-mono space-y-1">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-emerald-300 truncate">
+                  🏷️ 已套用退稅 -{taxRefundNum.toLocaleString()} {currency}
+                  {currency !== 'TWD' ? ` (-NT$${taxRefundTwdTotal.toLocaleString()})` : ''}
+                </span>
+                <span className="font-black text-emerald-400 whitespace-nowrap ml-2">
+                  淨額 NT${realTwd.toLocaleString()}
+                </span>
+              </div>
+              {taxRefundSplitShares.length > 1 && (
+                <div
+                  className="flex items-center justify-between gap-2 text-[10px] pt-1 border-t border-emerald-500/20"
+                  title={taxRefundSplitShares.map((s) => `${s.name} NT$${s.twd.toLocaleString()}`).join(' · ')}
+                >
+                  <span className="text-emerald-300/80 font-bold shrink-0">退稅後</span>
+                  <span className="text-emerald-300 font-black truncate">
+                    {formatSharesOriginal(taxRefundSplitShares, currency)}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 

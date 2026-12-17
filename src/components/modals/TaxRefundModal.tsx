@@ -7,12 +7,15 @@ import {
   parseExpenseMeta,
   buildExpenseNote,
   getExpenseSortDate,
+  computeSplitShares,
+  formatSharesOriginal,
 } from '@/components/tabs/ExpensesTab';
 import { X, Search, Tag, Check } from 'lucide-react';
 
 interface TaxRefundModalProps {
   isOpen: boolean;
   expenses: ExpenseItem[];
+  members?: string[];
   foreignCurrency?: string;
   fxRate?: number;
   onClose: () => void;
@@ -22,6 +25,7 @@ interface TaxRefundModalProps {
 export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
   isOpen,
   expenses,
+  members = ['Jo', 'Will'],
   foreignCurrency = '',
   fxRate = 1,
   onClose,
@@ -128,6 +132,11 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
     previewNetAmt = Math.max(0, Math.round((expAmt - proxyAmt - selfRefundForeign) * 100) / 100);
     previewNetTwd = Math.max(0, rawBillTwd - proxyTwd - selfRefundTwd);
   }
+
+  const previewSplitShares =
+    selectedExp && previewRefundNum > 0
+      ? computeSplitShares(selectedExp.split || '均分', members, previewNetAmt, previewNetTwd)
+      : [];
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -368,6 +377,18 @@ export const TaxRefundModal: React.FC<TaxRefundModalProps> = ({
                 {expCurr !== 'TWD' ? ` (NT$${previewNetTwd.toLocaleString()})` : ''}
               </span>
             </div>
+
+            {previewSplitShares.length > 1 && (
+              <div
+                className="flex items-center justify-between gap-2 text-[11px] font-mono bg-emerald-500/10 border border-emerald-500/25 rounded-xl px-3 py-1.5"
+                title={previewSplitShares.map((s) => `${s.name} NT$${s.twd.toLocaleString()}`).join(' · ')}
+              >
+                <span className="text-emerald-300/80 font-bold shrink-0">退稅後</span>
+                <span className="text-emerald-300 font-black truncate">
+                  {formatSharesOriginal(previewSplitShares, expCurr)}
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <button

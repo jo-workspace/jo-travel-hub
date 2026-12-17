@@ -270,6 +270,39 @@ export function formatSplitLabel(splitStr: string, members: string[]): string {
   return activeMembers.map((m) => `${m} ${weights[m]}份`).join(', ');
 }
 
+/** 計算各分擔成員之原幣與台幣份額（僅回傳權重 > 0 之成員） */
+export function computeSplitShares(
+  splitStr: string,
+  members: string[],
+  netForeignAmount: number,
+  netTwdAmount: number
+): { name: string; foreign: number; twd: number }[] {
+  const weights = parseSplitWeights(splitStr, members);
+  const activeMembers = Object.keys(weights).filter((m) => weights[m] > 0);
+  const totalWeight = activeMembers.reduce((sum, m) => sum + weights[m], 0);
+  if (totalWeight <= 0) return [];
+  return activeMembers.map((name) => {
+    const ratio = weights[name] / totalWeight;
+    return {
+      name,
+      foreign: Math.round(netForeignAmount * ratio * 100) / 100,
+      twd: Math.round(netTwdAmount * ratio),
+    };
+  });
+}
+
+/** 格式化各成員原幣分擔字串（精簡無冗詞） */
+export function formatSharesOriginal(
+  shares: { name: string; foreign: number; twd: number }[],
+  currency: string
+): string {
+  const curr = (currency || 'TWD').toUpperCase();
+  if (curr === 'TWD') {
+    return shares.map((s) => `${s.name} NT$${Math.round(s.foreign).toLocaleString()}`).join(' · ');
+  }
+  return `${shares.map((s) => `${s.name} ${s.foreign.toLocaleString()}`).join(' · ')} ${curr}`;
+}
+
 /** 獲取記帳項目的標準排序日期 (YYYY-MM-DD) */
 export function getExpenseSortDate(exp: ExpenseItem): string {
   const meta = parseExpenseMeta(exp.note);
@@ -2390,6 +2423,24 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                             🏷️ 退稅 -{expCurr === 'TWD' ? `NT$${meta.taxRefund.toLocaleString()}` : `${meta.taxRefund.toLocaleString()} ${expCurr}`}{expCurr !== 'TWD' && meta.taxRefundTwd ? ` (-NT$${meta.taxRefundTwd.toLocaleString()})` : ''}
                           </span>
                         )}
+                        {meta.taxRefund !== undefined && meta.taxRefund > 0 && (() => {
+                          const rawBill = meta.customTwd || computeTwdAmount(amt, expCurr, fxRate, activeForeignCode);
+                          const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBill;
+                          const netForeign = meta.realAmount !== undefined
+                            ? meta.realAmount
+                            : Math.max(0, Math.round((amt - (meta.proxyAmount || 0) - meta.taxRefund) * 100) / 100);
+                          const shares = computeSplitShares(exp.split || '均分', members, netForeign, realTripTwd);
+                          if (shares.length <= 1) return null;
+                          const twdTooltip = shares.map((s) => `${s.name} NT$${s.twd.toLocaleString()}`).join(' · ');
+                          return (
+                            <span
+                              className="text-[10px] font-bold font-mono bg-emerald-50/70 text-emerald-800 border border-emerald-200/70 px-1.5 py-0.2 rounded whitespace-nowrap"
+                              title={`退稅後應負擔（約 ${twdTooltip}）`}
+                            >
+                              退稅後 {formatSharesOriginal(shares, expCurr)}
+                            </span>
+                          );
+                        })()}
                       </div>
                       {meta.cleanNote && (
                         <p className="text-xs text-slate-400 mt-0.5 truncate">{meta.cleanNote}</p>
@@ -2488,6 +2539,7 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
       <TaxRefundModal
         isOpen={isTaxRefundOpen}
         expenses={data}
+        members={members}
         foreignCurrency={foreignCurrency}
         fxRate={fxRate}
         onClose={() => setIsTaxRefundOpen(false)}
