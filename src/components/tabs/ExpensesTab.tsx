@@ -242,32 +242,34 @@ export function parseSplitWeights(splitStr: string, members: string[]): Record<s
   return weights;
 }
 
-/** 格式化費用列表顯示之分擔標籤 (例如 "全體均分"、"Jo $9,200, Will $5,800" 或 "Jo 2份, Will 1份") */
-export function formatSplitLabel(splitStr: string, members: string[]): string {
+/** 格式化費用列表顯示之分擔標籤 (例如 "均分"、"Jo ¥9,200 · Will ¥5,800" 或 "Jo 2份 · Will 1份") */
+export function formatSplitLabel(splitStr: string, members: string[], currency?: string): string {
   const weights = parseSplitWeights(splitStr, members);
   const activeMembers = Object.keys(weights).filter((m) => weights[m] > 0);
 
-  if (activeMembers.length === 0) return '全體均分';
+  if (activeMembers.length === 0) return '均分';
 
   // 判斷是否為實際指定金額格式（任一數值 >= 10 或含小數）
   const isAmountFormat = activeMembers.some((m) => weights[m] >= 10 || !Number.isInteger(weights[m]));
   if (isAmountFormat) {
-    return activeMembers.map((m) => `${m} $${weights[m].toLocaleString()}`).join(', ');
+    return activeMembers
+      .map((m) => `${m} ${currency ? formatCurrencyAmount(weights[m], currency) : `$${weights[m].toLocaleString()}`}`)
+      .join(' · ');
   }
 
   const isAllEqual = activeMembers.length === members.length && activeMembers.every((m) => weights[m] === weights[activeMembers[0]]);
   if (isAllEqual) {
     if (weights[activeMembers[0]] > 1) {
-      return `全體均分 (各 ${weights[activeMembers[0]]} 份)`;
+      return `均分 (各 ${weights[activeMembers[0]]} 份)`;
     }
-    return '全體均分';
+    return '均分';
   }
 
   if (activeMembers.length === 1) {
-    return `${activeMembers[0]} 分擔`;
+    return `${activeMembers[0]} 獨享`;
   }
 
-  return activeMembers.map((m) => `${m} ${weights[m]}份`).join(', ');
+  return activeMembers.map((m) => `${m} ${weights[m]}份`).join(' · ');
 }
 
 /** 計算各分擔成員之原幣與台幣份額（僅回傳權重 > 0 之成員） */
@@ -293,18 +295,36 @@ export function computeSplitShares(
 
 const ZERO_DECIMAL_CURRENCIES = ['TWD', 'JPY', 'KRW', 'VND', 'IDR'];
 
+const CURRENCY_SYMBOLS: Record<string, string> = {
+  TWD: 'NT$',
+  JPY: '¥',
+  USD: '$',
+  EUR: '€',
+  KRW: '₩',
+  GBP: '£',
+  THB: '฿',
+  HKD: 'HK$',
+  SGD: 'S$',
+  AUD: 'A$',
+  CAD: 'C$',
+  CNY: '¥',
+};
+
+/** 統一幣別金額格式化（例：JPY → ¥5,736、TWD → NT$1,200、USD → $45.5） */
+export function formatCurrencyAmount(amount: number, currency: string): string {
+  const curr = (currency || 'TWD').toUpperCase();
+  const isZeroDecimal = ZERO_DECIMAL_CURRENCIES.includes(curr);
+  const numStr = (isZeroDecimal ? Math.round(amount) : Math.round(amount * 100) / 100).toLocaleString();
+  const sym = CURRENCY_SYMBOLS[curr];
+  return sym ? `${sym}${numStr}` : `${numStr} ${curr}`;
+}
+
 /** 格式化各成員原幣分擔字串（精簡無冗詞；無小數幣別如 JPY/TWD 自動四捨五入取整） */
 export function formatSharesOriginal(
   shares: { name: string; foreign: number; twd: number }[],
   currency: string
 ): string {
-  const curr = (currency || 'TWD').toUpperCase();
-  const isZeroDecimal = ZERO_DECIMAL_CURRENCIES.includes(curr);
-  const fmt = (val: number) => (isZeroDecimal ? Math.round(val) : val).toLocaleString();
-  if (curr === 'TWD') {
-    return shares.map((s) => `${s.name} NT$${fmt(s.foreign)}`).join(' · ');
-  }
-  return `${shares.map((s) => `${s.name} ${fmt(s.foreign)}`).join(' · ')} ${curr}`;
+  return shares.map((s) => `${s.name} ${formatCurrencyAmount(s.foreign, currency)}`).join(' · ');
 }
 
 /** 獲取記帳項目的標準排序日期 (YYYY-MM-DD) */
@@ -2399,55 +2419,77 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                     <span className="text-2xl select-none flex-shrink-0">
                       {exp.category || '🍔'}
                     </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center flex-wrap gap-1.5">
+                    <div className="min-w-0 flex-1 space-y-1">
+                      {/* Row 1: 標題 + 日期 */}
+                      <div className="flex items-baseline gap-2 min-w-0">
                         <h4 className="text-sm font-extrabold text-slate-900 truncate">
                           {exp.item}
                         </h4>
                         {(exp.date || meta.date) && (
-                          <span className="text-[10px] font-bold font-mono bg-slate-100 text-slate-600 border border-slate-200/60 px-1.5 py-0.2 rounded whitespace-nowrap">
-                            📅 {(exp.date || meta.date)!.length >= 10 ? (exp.date || meta.date)!.slice(5) : (exp.date || meta.date)}
+                          <span className="text-[11px] font-mono font-medium text-slate-400 shrink-0">
+                            {(exp.date || meta.date)!.length >= 10 ? (exp.date || meta.date)!.slice(5) : (exp.date || meta.date)}
                           </span>
                         )}
-                        <span className="text-[10px] font-bold bg-slate-100 text-slate-500 px-2 py-0.5 rounded-full whitespace-nowrap">
-                          {exp.paidBy || members[0]} 付 ({formatSplitLabel(exp.split, members)})
-                        </span>
-                        {meta.customTwd !== undefined && (
-                          <span className="text-[10px] font-black font-mono bg-amber-50 text-amber-700 border border-amber-200/80 px-1.5 py-0.2 rounded whitespace-nowrap">
-                            💳 刷卡 NT${meta.customTwd.toLocaleString()}
-                          </span>
-                        )}
-                        {meta.proxyTwd !== undefined && (
-                          <span className="text-[10px] font-black font-mono bg-purple-50 text-purple-700 border border-purple-200/80 px-1.5 py-0.2 rounded whitespace-nowrap">
-                            🛍️ 代墊 NT${meta.proxyTwd.toLocaleString()}
-                          </span>
-                        )}
-                        {meta.taxRefund !== undefined && meta.taxRefund > 0 && (
-                          <span className="text-[10px] font-black font-mono bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-1.5 py-0.2 rounded whitespace-nowrap">
-                            🏷️ 退稅 -{expCurr === 'TWD' ? `NT$${meta.taxRefund.toLocaleString()}` : `${meta.taxRefund.toLocaleString()} ${expCurr}`}{expCurr !== 'TWD' && meta.taxRefundTwd ? ` (-NT$${meta.taxRefundTwd.toLocaleString()})` : ''}
-                          </span>
-                        )}
-                        {meta.taxRefund !== undefined && meta.taxRefund > 0 && (() => {
-                          const rawBill = meta.customTwd || computeTwdAmount(amt, expCurr, fxRate, activeForeignCode);
-                          const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBill;
-                          const netForeign = meta.realAmount !== undefined
-                            ? meta.realAmount
-                            : Math.max(0, Math.round((amt - (meta.proxyAmount || 0) - meta.taxRefund) * 100) / 100);
-                          const shares = computeSplitShares(exp.split || '均分', members, netForeign, realTripTwd);
-                          if (shares.length <= 1) return null;
-                          const twdTooltip = shares.map((s) => `${s.name} NT$${s.twd.toLocaleString()}`).join(' · ');
-                          return (
-                            <span
-                              className="text-[10px] font-bold font-mono bg-emerald-50/70 text-emerald-800 border border-emerald-200/70 px-1.5 py-0.2 rounded whitespace-nowrap"
-                              title={`退稅後應負擔（約 ${twdTooltip}）`}
-                            >
-                              退稅後 {formatSharesOriginal(shares, expCurr)}
-                            </span>
-                          );
-                        })()}
                       </div>
+
+                      {/* Row 2: 付款人 · 實際分攤（退稅時直接顯示退稅後金額）+ 修飾標籤 */}
+                      {(() => {
+                        const hasTaxRefund = Boolean(meta.taxRefund && meta.taxRefund > 0);
+                        const rawBill = meta.customTwd || computeTwdAmount(amt, expCurr, fxRate, activeForeignCode);
+                        const realTripTwd = meta.realTwd !== undefined ? meta.realTwd : rawBill;
+                        const netForeign = meta.realAmount !== undefined
+                          ? meta.realAmount
+                          : Math.max(0, Math.round((amt - (meta.proxyAmount || 0) - (meta.taxRefund || 0)) * 100) / 100);
+                        const refundShares = hasTaxRefund
+                          ? computeSplitShares(exp.split || '均分', members, netForeign, realTripTwd)
+                          : [];
+                        const showPostRefundShares = hasTaxRefund && refundShares.length > 1;
+                        const twdTooltip = showPostRefundShares
+                          ? refundShares.map((s) => `${s.name} NT$${s.twd.toLocaleString()}`).join(' · ')
+                          : '';
+
+                        return (
+                          <div className="flex items-center flex-wrap gap-x-1.5 gap-y-1 text-[11px] leading-tight">
+                            <span className="text-slate-500 font-semibold whitespace-nowrap">
+                              {exp.paidBy || members[0]} 付
+                            </span>
+                            <span className="text-slate-300 select-none">·</span>
+                            {showPostRefundShares ? (
+                              <span
+                                className="font-mono font-bold text-emerald-700"
+                                title={`退稅前：${formatSplitLabel(exp.split, members, expCurr)}｜約 ${twdTooltip}`}
+                              >
+                                {formatSharesOriginal(refundShares, expCurr)}
+                              </span>
+                            ) : (
+                              <span className="text-slate-500 font-mono">
+                                {formatSplitLabel(exp.split, members, expCurr)}
+                              </span>
+                            )}
+                            {hasTaxRefund && (
+                              <span
+                                className="text-[10px] font-bold font-mono bg-emerald-50 text-emerald-700 border border-emerald-200/80 px-1.5 py-0.5 rounded-md whitespace-nowrap"
+                                title={expCurr !== 'TWD' && meta.taxRefundTwd ? `退稅折算 -NT$${meta.taxRefundTwd.toLocaleString()}` : undefined}
+                              >
+                                退稅 -{formatCurrencyAmount(meta.taxRefund!, expCurr)}
+                              </span>
+                            )}
+                            {meta.proxyTwd !== undefined && (
+                              <span className="text-[10px] font-bold font-mono bg-purple-50 text-purple-700 border border-purple-200/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">
+                                代墊 NT${meta.proxyTwd.toLocaleString()}
+                              </span>
+                            )}
+                            {meta.customTwd !== undefined && meta.realTwd !== undefined && (
+                              <span className="text-[10px] font-bold font-mono bg-amber-50 text-amber-700 border border-amber-200/80 px-1.5 py-0.5 rounded-md whitespace-nowrap">
+                                刷卡 NT${meta.customTwd.toLocaleString()}
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
+
                       {meta.cleanNote && (
-                        <p className="text-xs text-slate-400 mt-0.5 truncate">{meta.cleanNote}</p>
+                        <p className="text-[11px] text-slate-400 truncate">{meta.cleanNote}</p>
                       )}
                     </div>
                   </div>
@@ -2475,12 +2517,12 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                             return (
                               <>
                                 <div className="text-sm font-black font-mono text-slate-900">
-                                  NT$ {mShareTwd.toLocaleString()}
+                                  NT${mShareTwd.toLocaleString()}
                                 </div>
                                 <div className="text-[10px] font-bold font-mono text-slate-400">
                                   {isSole
-                                    ? (meta.realTwd !== undefined ? `全單自用 (全單 NT$${amt.toLocaleString()})` : '全單自用')
-                                    : `全單 NT$${amt.toLocaleString()}`}
+                                    ? (meta.realTwd !== undefined ? `獨享 · 全單 ${formatCurrencyAmount(amt, expCurr)}` : '獨享')
+                                    : `全單 ${formatCurrencyAmount(amt, expCurr)}`}
                                 </div>
                               </>
                             );
@@ -2489,12 +2531,12 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                           return (
                             <>
                               <div className="text-sm font-black font-mono text-slate-900">
-                                NT$ {mShareTwd.toLocaleString()}
+                                NT${mShareTwd.toLocaleString()}
                               </div>
                               <div className="text-[10px] font-bold font-mono text-slate-400">
                                 {isSole
-                                  ? `${mShareForeign.toLocaleString()} ${expCurr} (全單自用)`
-                                  : `${mShareForeign.toLocaleString()} ${expCurr} (全單 ${amt.toLocaleString()} ${expCurr})`}
+                                  ? `${formatCurrencyAmount(mShareForeign, expCurr)} · 獨享`
+                                  : `${formatCurrencyAmount(mShareForeign, expCurr)} / ${formatCurrencyAmount(amt, expCurr)}`}
                               </div>
                             </>
                           );
@@ -2502,15 +2544,15 @@ export const ExpensesTab: React.FC<ExpensesTabProps> = ({
                       ) : (
                         <>
                           <div className="text-sm font-black font-mono text-slate-900">
-                            ${amt.toLocaleString()} {expCurr}
+                            {formatCurrencyAmount(amt, expCurr)}
                           </div>
                           {expCurr !== 'TWD' ? (
                             <div className="text-[10px] font-bold font-mono text-slate-400">
                               {meta.realTwd !== undefined
-                                ? `${meta.taxRefund && !meta.proxyTwd ? '退稅後' : '自用實質'} NT$${meta.realTwd.toLocaleString()}`
+                                ? `${meta.taxRefund && !meta.proxyTwd ? '退稅後' : '自用'} NT$${meta.realTwd.toLocaleString()}`
                                 : meta.customTwd !== undefined
-                                ? `折算 NT$${meta.customTwd.toLocaleString()}`
-                                : `≈ $${amtTWD.toLocaleString()} TWD`}
+                                ? `刷卡 NT$${meta.customTwd.toLocaleString()}`
+                                : `≈ NT$${amtTWD.toLocaleString()}`}
                             </div>
                           ) : meta.realTwd !== undefined ? (
                             <div className="text-[10px] font-bold font-mono text-slate-400">
